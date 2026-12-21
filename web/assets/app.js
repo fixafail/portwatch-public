@@ -45,6 +45,19 @@ const PW = {
     return PW.h("a", { href, target: "_blank", rel: "noopener noreferrer nofollow" }, text);
   },
 
+  // search engines: every build report is a page of its own (DEC-061)
+  describe(domain, path, title, text) {
+    if (!domain) return;
+    const url = `https://${domain}/${path}`;
+    const words = text.length > 160 ? text.slice(0, 157).replace(/\s+\S*$/, "") + "..." : text;
+    document.head.append(PW.h("link", { rel: "canonical", href: url }));
+    for (const [sel, value] of [['meta[name="description"]', words], ['meta[property="og:description"]', words],
+      ['meta[property="og:title"]', title], ['meta[property="og:url"]', url]]) {
+      const m = document.querySelector(sel);
+      if (m) m.setAttribute("content", value);
+    }
+  },
+
   num1(v) { return v === null || v === undefined ? "-" : (Math.round(v * 10) / 10).toFixed(1); },
 
   tierClass(score) {
@@ -143,7 +156,9 @@ const PW = {
     return PW.h("footer", {}, PW.h("div", { class: "wrap" },
       PW.h("span", {}, "Fan-made Console Fidelity index. The operator also develops one of the listed builds, which is marked as such. Not affiliated with or endorsed by Rockstar Games, Take-Two Interactive, or Microsoft. No game files, keys, or executables are hosted or linked."),
       PW.h("span", {}, PW.h("a", { href: "how-it-works.html" }, "How it works"),
-        d.site && d.site.source ? [" | ", PW.ext(d.site.source, "Source code on GitHub ->")] : null),
+        d.site && d.site.source ? [" | ", PW.ext(d.site.source, "Source code on GitHub ->")] : null,
+        " | ", PW.h("a", { href: "privacy.html" }, "Privacy"),
+        " | ", PW.h("button", { type: "button", class: "linklike", onclick: () => { if (typeof PWConsent !== "undefined") PWConsent.ask(); } }, "Analytics choice")),
       PW.h("span", {}, d.generated_at ? "Data updated " + PW.ago(d.generated_at) : "")));
   },
 

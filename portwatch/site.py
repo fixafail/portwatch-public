@@ -13,6 +13,7 @@ import re
 import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 from .config import ROOT
 
@@ -30,7 +31,7 @@ def _inline(text: str) -> str:
     t = html.escape(text, quote=False)
     t = re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
     t = re.sub(r"\[([^\]]+)\]\((#[a-z0-9-]+)\)", r'<a href="\2">\1</a>', t)  # links within the page
-    t = re.sub(r"\[([^\]]+)\]\(((?:methodology|how-it-works|code-evolution|index)\.html(?:#[a-z0-9-]+)?)\)", r'<a href="\2">\1</a>', t)
+    t = re.sub(r"\[([^\]]+)\]\(((?:methodology|how-it-works|code-evolution|privacy|index)\.html(?:#[a-z0-9-]+)?)\)", r'<a href="\2">\1</a>', t)
     t = re.sub(r"\[([^\]]+)\]\((https://[\w.-]+/[\w./-]+)\)",
                r'<a href="\2" target="_blank" rel="noopener noreferrer">\1</a>', t)
     t = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", t)
@@ -123,6 +124,8 @@ DOC_PAGES = (  # source in docs/, page, menu key, title, description
      "Every step of a Portwatch audit, who runs the project, and how to check a result with the public source code."),
     ("EVOLUTION.md", "code-evolution.html", "evolution", "Code Evolution",
      "How much code the listed GTA VI PC builds share and how much each has of its own. No influence on the score."),
+    ("PRIVACY.md", "privacy.html", "privacy", "Privacy",
+     "What happens with data when you open Portwatch, and how to allow or decline Google Analytics."),
 )
 
 
@@ -191,7 +194,36 @@ def build(out_json: Path, site_dir: Path) -> Path:
         (site_dir / page).write_text(text.replace("<!--PAGE-->", key).replace("<!--CONTENT-->", body), encoding="utf-8")
     (site_dir / "doc.template.html").unlink()
     _version_assets(site_dir)
+    _for_search_engines(site_dir, data)
     return site_dir
+
+
+def _for_search_engines(site_dir: Path, data: dict) -> None:
+    """Canonical address, link preview, sitemap.xml and robots.txt (DEC-061)."""
+    domain = (data.get("site") or {}).get("domain")
+    if not domain:
+        return
+    root = f"https://{domain}/"
+    audited = {p["slug"]: p["audited_at"][:10] for p in data["projects"] if p.get("audited_at")}
+    newest = max(audited.values(), default=None)
+    pages = [("", newest)] + [(d[1], newest if d[2] == "evolution" else None) for d in DOC_PAGES]
+    pages += [(f"project.html?p={quote(slug, safe='')}", day) for slug, day in sorted(audited.items())]
+    for page in site_dir.glob("*.html"):
+        text = page.read_text(encoding="utf-8")
+        title = re.search(r"<title>(.*?)</title>", text)[1]
+        words = re.search(r'<meta name="description" content="(.*?)">', text)[1]
+        url = root + ("" if page.name == "index.html" else page.name)
+        # one file serves all build reports: its script sets the canonical address of the build shown
+        head = "" if page.name == "project.html" else f'  <link rel="canonical" href="{url}">\n'
+        head += "".join(f'  <meta property="og:{k}" content="{v}">\n' for k, v in (
+            ("type", "website"), ("site_name", "Portwatch"), ("title", title), ("description", words), ("url", url)))
+        page.write_text(text.replace("</head>", head + "</head>", 1), encoding="utf-8")
+    entries = "".join(f"  <url><loc>{html.escape(root + path)}</loc>" + (f"<lastmod>{day}</lastmod>" if day else "")
+                      + "</url>\n" for path, day in pages)
+    (site_dir / "sitemap.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{entries}</urlset>\n", encoding="utf-8")
+    (site_dir / "robots.txt").write_text(f"User-agent: *\nAllow: /\n\nSitemap: {root}sitemap.xml\n", encoding="utf-8")
 
 
 def _version_assets(site_dir: Path) -> None:

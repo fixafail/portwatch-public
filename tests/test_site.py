@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from xml.etree import ElementTree
 
 from portwatch import export, forensics, site
 from portwatch.config import AiCfg, Config, RepoCfg, load
@@ -235,6 +236,24 @@ class TestPagesAndAssets(unittest.TestCase):
             self.assertEqual(seen[0][1], seen[1][1])
 
 
+class TestSearchEngines(unittest.TestCase):
+    def test_sitemap_robots_and_one_canonical_address_per_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("index.html", "methodology.html", "project.html"):
+                (root / name).write_text('<head><title>T</title>\n<meta name="description" content="D">\n</head>')
+            site._for_search_engines(root, {"site": {"domain": "x.example"}, "projects": [
+                {"slug": "a/b", "audited_at": "2026-12-21T10:00:00"}, {"slug": "c/d", "audited_at": None}]})
+            urls = [e.text for e in ElementTree.parse(root / "sitemap.xml").iter() if e.tag.endswith("loc")]
+            self.assertEqual(urls, ["https://x.example/", *(f"https://x.example/{d[1]}" for d in site.DOC_PAGES),
+                                    "https://x.example/project.html?p=a%2Fb"])
+            self.assertIn("Sitemap: https://x.example/sitemap.xml", (root / "robots.txt").read_text())
+            self.assertIn('rel="canonical" href="https://x.example/"', (root / "index.html").read_text())
+            self.assertIn('rel="canonical" href="https://x.example/methodology.html"',
+                          (root / "methodology.html").read_text())
+            self.assertNotIn("canonical", (root / "project.html").read_text())
+
+
 class TestNoUnsafeDom(unittest.TestCase):
     """XSS guard: repository text must never be inserted as HTML by site scripts."""
 
@@ -248,7 +267,12 @@ class TestNoUnsafeDom(unittest.TestCase):
         for page in ("index.html", "project.html", "doc.template.html"):
             text = (site.WEB / page).read_text(encoding="utf-8")
             self.assertIn("Content-Security-Policy", text, page)
-            self.assertIn("script-src 'self'", text, page)
+            self.assertIn("script-src 'self' https://*.googletagmanager.com;", text, page)
+            self.assertNotIn("unsafe-inline", text, page)
+            self.assertIn('src="assets/analytics.js"', text, page)
+            self.assertNotIn("gtm.js", text, page)   # ANF-105: only the consent script may load it
+        scripts = {f.name for f in (site.WEB / "assets").glob("*.js") if "gtm.js" in f.read_text(encoding="utf-8")}
+        self.assertEqual(scripts, {"analytics.js"})
 
 
 class TestHumanWritingGuards(unittest.TestCase):
@@ -259,7 +283,7 @@ class TestHumanWritingGuards(unittest.TestCase):
             list((site.WEB).glob("*.html"))
             + list((site.WEB / "assets").glob("*.js"))
             + [site.ROOT / "docs" / "METHODOLOGY.md", site.ROOT / "docs" / "HOW_IT_WORKS.md",
-               site.ROOT / "docs" / "EVOLUTION.md", site.ROOT / "README.md"]
+               site.ROOT / "docs" / "EVOLUTION.md", site.ROOT / "docs" / "PRIVACY.md", site.ROOT / "README.md"]
         )
         for path in targets:
             text = path.read_text(encoding="utf-8")

@@ -325,3 +325,20 @@ blockquote.fix-quote { border-left-color: var(--emerald); background: rgba(52, 2
 /* footer */
 footer { border-top: 1px solid var(--line); margin-top: 36px; padding: 22px 0 38px; color: var(--muted); font-size: 14.5px; }
 footer .wrap { display: flex; gap: 16px; flex-wrap: wrap; justify-content: space-between; }
+
+/* analytics choice: both answers look the same on purpose */
+.consent {
+  position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 30; max-width: 760px; margin: 0 auto;
+  display: flex; align-items: center; gap: 14px 20px; flex-wrap: wrap; padding: 14px 18px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 40px rgba(0, 0, 0, .55);
+}
+.consent p { margin: 0; flex: 1 1 340px; font-size: 14.5px; color: var(--muted); }
+.consent b { color: var(--text); }
+.consent-buttons { display: flex; gap: 10px; }
+.consent button {
+  font: 600 15px var(--sans); min-width: 96px; padding: 9px 16px; cursor: pointer;
+  color: var(--text); background: transparent; border: 1px solid var(--muted); border-radius: 999px;
+}
+.consent button:hover { border-color: var(--text); }
+footer .linklike { font: inherit; color: var(--cyan); background: none; border: 0; padding: 0; cursor: pointer; }
+footer .linklike:hover { text-decoration: underline; }

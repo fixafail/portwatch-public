@@ -13,6 +13,8 @@
     return;
   }
   document.title = `${p.name} Fidelity Report | Portwatch`;
+  PW.describe(data.site && data.site.domain, "project.html?p=" + encodeURIComponent(p.slug), document.title,
+    `${p.name} by ${p.owner}: Console Fidelity report of this GTA VI PC build. ${p.summary || ""}`);
 
   const CAT_LABELS = Object.fromEntries((data.categories || []).map(c => [c.id, c]));
   const BIAS_LABELS = Object.fromEntries((data.bias_factors || []).map(b => [b.code, b]));

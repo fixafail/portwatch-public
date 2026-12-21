@@ -91,6 +91,7 @@ class TestTwoPillarFairness(unittest.TestCase):
             Deviation("B3", "menu_bias", state="opt_in"),
             Deviation("P1", state="menu_switch"),
             Deviation("P3", state="upper_limit"),
+            Deviation("P2", state="possible", impact_units=3),
         ])
         self.assertEqual((res.fidelity_score, res.menu_bias), (100.0, 0.0))
         self.assertEqual((res.opt_in_controls, res.menu_switches, res.upper_limits), (2, 1, 1))

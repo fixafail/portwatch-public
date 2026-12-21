@@ -77,6 +77,7 @@ STATES = {
     "opt_in",       # off by default
     "upper_limit",  # caps a quality level, not shown to be below Series X (DEC-049)
     "menu_switch",  # on by default, but the player can switch it off in the launcher or game menu
+    "possible",     # confirmed code, but not shown to change anything in the game (DEC-054)
     "held_back",    # the two AIs do not agree
     "fixed",        # confirmed earlier, code removed since (Hall of Fixes)
 }
@@ -129,6 +130,7 @@ class FidelityResult:
     fixed_deviations: int                           # removed engine deviations (Hall of Fixes)
     opt_in_controls: int                            # off by default (0 penalty)
     upper_limits: int                               # caps of quality levels (0 penalty)
+    possible: int                                   # effect in the game not shown (0 penalty)
     menu_switches: int                              # on by default, switchable in a menu (0 penalty)
     held_back: int                                  # the two AIs do not agree (0 penalty)
     categories: list[CategoryBreakdown] = field(default_factory=list)
@@ -225,6 +227,7 @@ def compute_fidelity(deviations: list[Deviation] | None = None) -> FidelityResul
         fixed_deviations=totals["fixed"],
         opt_in_controls=totals["opt_in"],
         upper_limits=totals["upper_limit"],
+        possible=totals["possible"],
         menu_switches=totals["menu_switch"],
         held_back=totals["held_back"],
         categories=categories,

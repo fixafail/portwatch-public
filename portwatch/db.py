@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS findings (
     id                INTEGER PRIMARY KEY,
     repo_id           INTEGER NOT NULL REFERENCES repos(id),
     line_key          TEXT NOT NULL,                    -- path + line text + occurrence (DEC-016)
-    state             TEXT NOT NULL,                    -- active | opt_in | menu_switch | upper_limit | held_back | fixed | withdrawn
+    state             TEXT NOT NULL,                    -- active | opt_in | menu_switch | upper_limit | possible | held_back | fixed | withdrawn
     pillar            TEXT NOT NULL,                    -- engine | menu_bias
     category          TEXT NOT NULL,                    -- P1..P5 | B1..B5
     impact_units      INTEGER NOT NULL DEFAULT 1,       -- 1..3 scope weight

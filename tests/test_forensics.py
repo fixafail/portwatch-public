@@ -20,6 +20,8 @@ CASES = [
     ("crates/vcrr-shader/src/lower.rs", 'std::env::var("VCRR_HOST_FLOAT")', "host_float"),
     ("crates/larp-shader/src/emit/mod.rs", "flags |= FAST_FP | FAST_MUL_LEGACY;", "fast_fp"),
     ("crates/larp-shader/src/emit/mod.rs", "fn parse_fast_fp_mode(raw: Option<&str>, quality: bool) -> FastFpMode {", "fast_fp"),
+    ("crates/vcrr-shader/src/emit/mod.rs", 'std::env::var("VCRR_FLM3").ok()', "multiply_rules"),
+    ("crates/larp-shader/src/emit/mod.rs", 'parse_env_or_opt_flag("LARP_E3_FMAD_CONTRACT", "E3-FMAD-CONTRACT", true)', "multiply_rules"),
     ("tools/patch_shaders.py", 'src = src.replace("precise ", "")', "precise_removed_by_tool"),
     ("crates/larp-gpu/src/tex.rs", "let texture_mip_bias = -4.0f32;", "mip_bias"),
     ("apps/legend-launcher/src/settings_ini.rs", "pub fn sanitize_for_stability(", "automatic_settings"),
@@ -66,6 +68,13 @@ class TestLineChecks(unittest.TestCase):
     def test_the_line_with_the_default_is_shown_not_the_first_mention(self):
         src = "use_it(HOST_FLOAT);\nfn host_float_bits() -> u32 {\n  std::env::var(\"LARP_HOST_FLOAT\")\n"
         self.assertEqual([h.line for h in scan_file_lines("a.rs", src)], [3])
+
+    def test_two_mechanisms_of_one_check_in_one_file_do_not_hide_each_other(self):
+        """clancy-larp: the glass prepass was never reviewed because another AMD rule stands in the same file."""
+        src = ('const AMD_GLASS_PREPASS: &str = "cad3ecfdcdcf2a7d";\nlet out = std::env::var("X_AMD_GLASS_PREPASS");\n'
+               'let list = std::env::var("X_AMD_SKIP_LIST");\n')
+        self.assertEqual([(h.line, h.detector) for h in scan_file_lines("make.rs", src)],
+                         [(2, "vendor_drop"), (3, "vendor_drop")])
 
     def test_ordinary_code_logs_comments_and_rust_tests_ignored(self):
         src = "\n".join([

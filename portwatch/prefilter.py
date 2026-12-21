@@ -77,6 +77,7 @@ class Candidate:
     text: str
     hints: list[str]
     forensic: dict[str, str] | None = None   # detector -> measurement, set for detector hits
+    switch: str | None = None    # for the place where a switch is read: the text shown for pre-sorting
 
 
 # files that hold default settings, whatever their format: only the checklist reads them
@@ -207,6 +208,59 @@ def scan_text(path: str, content: str) -> list[Candidate]:
     return out
 
 
+# ---------------------------------------------------------------- every switch of a build (DEC-050)
+
+_ENV_READ = re.compile(r"(?:env::var(?:_os)?|getenv|GetEnvironmentVariable[AW]?|environ(?:\.get)?)\s*[(\[]\s*"
+                       r"[\"']([A-Z][A-Z0-9]*)_([A-Z0-9_]+)[\"']")
+_TOOLCHAIN = {"CARGO", "RUST", "RUSTC", "OUT", "XDG", "CMAKE", "VCPKG", "GITHUB"}
+_LISTED = re.compile(r"^\s*[(\[{]?\s*[\"']")
+MIN_SWITCHES = 5        # a prefix read with fewer names is not the project's own
+SWITCH_BEFORE, SWITCH_AFTER = 12, 8
+
+
+def switch_prefixes(texts: dict[str, str]) -> list[str]:
+    """The project's own prefixes (`LARP`, `VCRR`, ...), found by what its code reads."""
+    names: dict[str, set[str]] = {}
+    for path, text in texts.items():
+        if wanted(path):
+            for prefix, rest in _ENV_READ.findall(text):
+                names.setdefault(prefix, set()).add(rest)
+    return sorted(p for p, n in names.items() if len(n) >= MIN_SWITCHES and p not in _TOOLCHAIN)
+
+
+def scan_switches(texts: dict[str, str]) -> list[Candidate]:
+    """One candidate per switch name: the line that says most about it, with the code around it. Word
+    patterns only find switches with a telling name; this list does not depend on names."""
+    prefixes = switch_prefixes(texts)
+    if not prefixes:
+        return []
+    own = "|".join(prefixes)
+    quoted = re.compile(rf"[\"']((?:{own})_[A-Z0-9_]+)[\"']")
+    best: dict[str, tuple[int, str, int]] = {}
+    for path in sorted(texts):
+        if not wanted(path) or not quoted.search(texts[path]):
+            continue
+        lines = lines_of(texts[path])
+        tests = rust_test_lines(path, lines)
+        for no, ln in enumerate(lines, 1):
+            found = quoted.findall(ln) if no not in tests else []
+            if not found or COMMENT_LINE.search(ln) or NO_BEHAVIOUR.search(ln):
+                continue
+            # read here > passed to a helper or named by a constant > in a list > printed
+            rank = 0 if _ENV_READ.search(ln) else 3 if LOG_LINE.search(ln) else 2 if _LISTED.search(ln) else 1
+            for name in found:
+                best[name] = min(best.get(name, (9, "", 0)), (rank, path, no))
+    neutral = re.compile(rf"\b(?:{own})_(?=[A-Z0-9])")
+    out = []
+    for name, (_, path, no) in sorted(best.items()):
+        lines = lines_of(texts[path])
+        lo = max(1, no - SWITCH_BEFORE)
+        shown = "\n".join(f"{'>>' if lo + i == no else '  '} {neutral.sub('PORT_', ln[:MAX_LINE])}"
+                          for i, ln in enumerate(lines[lo - 1:no + SWITCH_AFTER]))
+        out.append(Candidate(path, no, lines[no - 1].strip()[:MAX_LINE], [], switch=shown))
+    return out
+
+
 SHADER_EXT = (".hlsl", ".hlsli")
 SHOWN_LINE = 600    # longer lines (generated tables) are cut in the material for the AI
 
@@ -328,6 +382,7 @@ _DEFINES = (r"(?:\b(?:fn|const|static|struct|enum|union|type|trait|mod|macro_rul
             r"#define)\s+(?:mut\s+)?|^\s*(?:(?:public|private|protected|internal|static|inline|virtual|override|async|"
             r"unsafe|extern|constexpr|const)\s+)*[A-Za-z_][\w:<>*&,\s\[\]]*[\s*&]|^\s*\$)")
 DEF_LINES = 70          # longest part of one definition
+WHOLE_LINES = 220       # the same where a comparison stayed open
 ITEM_CHARS = 14_000     # all looked up code of one item
 COMMON = {"self", "super", "crate", "std", "this", "none", "some", "true", "false", "default", "string"}
 
@@ -336,8 +391,8 @@ class Definitions:
     """Finds the code of names that an AI asked for: the definition, else the places that mention the name.
     The names come from an AI and are only used to search in the texts of the same repository."""
 
-    def __init__(self, texts: dict[str, str], names: set[str]):
-        self.texts = texts
+    def __init__(self, texts: dict[str, str], names: set[str], longest: int = DEF_LINES):
+        self.texts, self.longest = texts, longest
         self._lines: dict[str, list[str]] = {}
         wanted = {p[-1] for n in names if (p := self._parts(n))}
         self.defs: dict[str, list[tuple[str, int]]] = {n: [] for n in wanted}
@@ -358,10 +413,11 @@ class Definitions:
 
     @staticmethod
     def _parts(name: str) -> list[str]:
-        """`crate::dlss::ask_scale()` -> [crate, dlss, ask_scale]; sentences and very short names are ignored."""
+        """`crate::dlss::ask_scale()` -> [crate, dlss, ask_scale]; sentences are ignored, and very short
+        names unless their module is given (`switch::on`)."""
         name = name.strip().strip("`").split("(", 1)[0]
         parts = _IDENT.findall(name)
-        if not parts or " " in name.strip() or len(parts[-1]) < 3 or parts[-1].lower() in COMMON:
+        if not parts or " " in name.strip() or parts[-1].lower() in COMMON or len(parts[-1]) < (3 if len(parts) == 1 else 2):
             return []
         return parts
 
@@ -376,12 +432,12 @@ class Definitions:
         while lo > 1 and line - lo < 8 and re.match(r"\s*(?://|#\[|\*|/\*)", lines[lo - 2]):
             lo -= 1
         depth = 0
-        for no in range(line, min(len(lines), line + DEF_LINES) + 1):
+        for no in range(line, min(len(lines), line + self.longest) + 1):
             code = re.sub(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])'|//.*", "", lines[no - 1])
             depth += sum(code.count(c) for c in "{([") - sum(code.count(c) for c in "})]")
             if depth <= 0 and (code.rstrip().endswith((";", "}", ",", ")")) or not code.strip()):
                 return lo, no
-        return lo, min(len(lines), line + DEF_LINES)
+        return lo, min(len(lines), line + self.longest)
 
     def blocks(self, names: list[str], near: str) -> list[tuple[str, int, list[str]]]:
         """(path, first line, lines) for each name that can be found, without overlaps."""
@@ -410,6 +466,8 @@ class Definitions:
                               h[0].rsplit("/", 1)[0] != near.rsplit("/", 1)[0], h)
             defs = sorted(self.defs[parts[-1]], key=rank)
             best = [d for d in defs if rank(d)[:3] == rank(defs[0])[:3]] if defs else []
+            if len(parts[-1]) < 3 and (not best or rank(best[0])[0]):
+                continue    # `switch::on` only counts if it was found in the named module
             if len(defs) > 3 and rank(defs[0])[0] and rank(defs[0])[1]:
                 continue    # a common name like `install` without a matching module: any pick would be a guess
             for path, no in best[:3]:
@@ -419,3 +477,126 @@ class Definitions:
                 for path, no in sorted(uses, key=rank)[:3 if best else 4]:
                     add(path, max(1, no - 5), min(len(self._split(path)), no + 5))
         return out
+
+
+# ---------------------------------------------------------------- menu entries of a finding (DEC-056)
+
+_QUOTED_SWITCH = re.compile(r"[\"'][A-Z][A-Z0-9]*_([A-Z0-9_]+)[\"']")
+_MENU_PATH = re.compile(r"launcher|settings|menu|gui|frontier|options|registry|config|ui/|/app\.rs$|\.ps1$", re.I)
+_LABEL = re.compile(r"[\"'][A-Z][a-z]+(?: [\w().,%-]+)*[\"']")     # text written for people
+_NO_NAME = {"atomicbool", "atomicu32", "atomicu64", "relaxed", "getorinit", "unwrapor", "unwraporelse", "issomeand",
+            "isokand", "asderef", "oncelock", "ordering", "default", "settings", "enabled"}
+MENU_CHARS, MENU_AROUND, MENU_PLACES, MENU_COMMON = 9_000, 6, 10, 80
+
+
+def is_list_entry(line: str) -> bool:
+    """A name in a list of names: says nothing about what the switch does."""
+    return _LISTED.search(line) is not None
+
+
+def switch_names(*texts: str | None) -> set[str]:
+    """Names of the switches quoted in these lines, without the project prefix."""
+    return {n for t in texts if t for n in _QUOTED_SWITCH.findall(t)}
+
+
+def names_in(*texts: str | None) -> set[str]:
+    return {n for t in texts if t for n in _IDENT.findall(t)}
+
+
+Block = tuple[str, int, list[str]]      # path, first line, lines
+SETS_AROUND, SETS_PLACES, SETS_ABOVE = 3, 6, 4
+
+
+def setters(texts: dict[str, str], names: set[str]) -> dict[str, list[Block]]:
+    """Where a build itself gives a switch its value: lists of defaults, launchers, start scripts. Each place comes
+    with the lines it is nested in, because they hold the condition. Names are without the project prefix."""
+    out: dict[str, list[Block]] = {}
+    if not names:
+        return out
+    name = r"[A-Z][A-Z0-9]*_(" + "|".join(map(re.escape, sorted(names, key=len, reverse=True))) + ")"
+    value = r"\s*,\s*(?![\"'][A-Z0-9]+[_-][A-Z0-9_-]+[\"'])"      # another switch name is an alias, not a value
+    sets = re.compile(
+        rf"\$env:{name}\s*=(?!=)|\bset\s+\"?{name}=|\[\s*[\"']{name}[\"']\s*\]\s*=(?!=)|[\"']{name}[\"']\s*:\s*[\"'\d]|"
+        rf"\(\s*[\"']{name}[\"']{value}[\"']|"
+        rf"\b(?:set\w*|put\w*|push\w*|insert|env|SetEnvironmentVariable\w*)\(\s*(?:&?(?:mut\s+)?\w+\s*,\s*)?[\"']{name}[\"']{value}")
+    for path, text in sorted(texts.items()):
+        if path.lower().endswith(SHADER_EXT) or TEST_FILE.search(path) or not any("_" + n in text for n in names):
+            continue
+        lines = lines_of(text)
+        tests = rust_test_lines(path, lines)
+        for no, ln in enumerate(lines, 1):
+            if no in tests or COMMENT_LINE.search(ln) or not (m := sets.search(ln)):
+                continue
+            blocks = out.setdefault(next(g for g in m.groups() if g), [])
+            if len({b[0:2] for b in blocks if len(b[2]) > 1}) >= SETS_PLACES:
+                continue
+            lo, hi = max(1, no - SETS_AROUND), min(len(lines), no + SETS_AROUND)
+            above, indent = [], len(ln) - len(ln.lstrip())
+            for up in range(no - 1, max(0, no - 400), -1):
+                t = lines[up - 1]
+                if t.strip() and (n := len(t) - len(t.lstrip())) < indent and not re.match(r"\s*[)}\]]", t):
+                    indent = n
+                    if up < lo:
+                        above.append(up)
+                    if not n or len(above) == SETS_ABOVE:
+                        break
+            for up in reversed(above):
+                first = up
+                while first > 1 and up - first < 3 and COMMENT_LINE.search(lines[first - 2]):
+                    first -= 1
+                blocks.append((path, first, [t[:SHOWN_LINE] for t in lines[first - 1:up]]))
+            blocks.append((path, lo, [t[:SHOWN_LINE] for t in lines[lo - 1:hi]]))
+    return {n: [b for i, b in enumerate(bs) if b not in bs[:i]] for n, bs in out.items()}
+
+
+class MenuCode:
+    """Finds the places in launcher, settings and menu code that mention the names of a finding.
+    `TextureThinning`, `ask_texture_thinning` and `"LARP_TEXTURE_THINNING"` count as the same name."""
+
+    def __init__(self, texts: dict[str, str]):
+        self._files: dict[str, tuple[list[str], list[tuple[int, str]]]] = {}
+        for path, text in texts.items():
+            if _MENU_PATH.search(path) and not path.lower().endswith(SHADER_EXT):
+                lines = lines_of(text)
+                tests = rust_test_lines(path, lines)
+                self._files[path] = lines, [(no, ln.lower().replace("_", "")) for no, ln in enumerate(lines, 1)
+                                            if ln.strip() and no not in tests and not COMMENT_LINE.search(ln)]
+
+    def mentions(self, *tiers: set[str], seen: set[tuple[str, int]] | None = None) -> str:
+        """Places that mention the names; those of the first tiers go first. `seen` holds the lines shown before:
+        they are left out, and what is shown now is added."""
+        hits: dict[tuple[str, int], tuple[int, int]] = {}   # place -> tier, length of the name (longer is more exact)
+        done: set[str] = set(_NO_NAME)
+        for tier, names in enumerate(tiers):
+            for name in sorted({n.lower().replace("_", "") for n in names} - done):
+                done.add(name)
+                if len(name) < 7:
+                    continue
+                found = [(path, no) for path, (_, plain) in self._files.items() for no, ln in plain if name in ln]
+                if len(found) > MENU_COMMON:        # a name used everywhere: only the lines written for people
+                    found = [(path, no) for path, no in found if _LABEL.search(self._files[path][0][no - 1])]
+                if len(found) <= MENU_COMMON:
+                    for h in found:
+                        hits[h] = min(hits.get(h, (9, 0)), (tier, -len(name)))
+
+        def rank(h):    # inside a tier lines with a label first, then places near one, then the most exact name
+            path, no = h
+            lines = self._files[path][0]
+            far = 0 if _LABEL.search(lines[no - 1]) else 1 if _LABEL.search("\n".join(lines[max(0, no - 4):no + 4])) else 2
+            return hits[h][0], far, hits[h][1], path, no
+
+        spans: list[tuple[str, int, int]] = []
+        size = 0
+        for path, no in sorted(hits, key=rank):
+            lines = self._files[path][0]
+            lo, hi = max(1, no - MENU_AROUND), min(len(lines), no + MENU_AROUND)
+            if (path, no) in (seen or ()) or any(p == path and a <= no <= b for p, a, b in spans):
+                continue
+            size += sum(len(ln[:SHOWN_LINE]) for ln in lines[lo - 1:hi])
+            if size > MENU_CHARS or len(spans) == MENU_PLACES:
+                break
+            spans.append((path, lo, hi))
+        if seen is not None:
+            seen.update((path, n) for path, lo, hi in spans for n in range(lo, hi + 1))
+        return "\n".join(f"  {path}:\n" + "\n".join(f"  {n:>6}  {self._files[path][0][n - 1][:SHOWN_LINE]}"
+                                                   for n in range(lo, hi + 1)) for path, lo, hi in sorted(spans))

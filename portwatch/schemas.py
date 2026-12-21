@@ -40,6 +40,32 @@ CHECK = obj({"items": {"type": "array", "items": obj({
     "reason": {"type": "string"},
 })}})
 
+EQUAL = obj({"items": {"type": "array", "items": obj({
+    "id": {"type": "string"},
+    "result": {"type": "string", "enum": ["applies", "differs", "wrong", "unclear"]},
+    "quote": {"type": "string"},                    # verbatim code of this build
+    "default_evidence": {"type": ["string", "null"]},
+    "reason": {"type": "string"},
+    "needs": {"type": "array", "items": {"type": "string"}},    # names whose code is missing
+})}})
+MENU = obj({"items": {"type": "array", "items": obj({
+    "id": {"type": "string"},
+    "menu": {"type": "string", "enum": ["yes", "no"]},
+    "quote": {"type": "string"},                    # the menu entry
+    "default": {"type": "string", "enum": ["on", "off"]},   # off: the build itself switches the effect off
+    "default_quote": {"type": "string"},
+    "reason": {"type": "string"},
+    "needs": {"type": "array", "items": {"type": "string"}},
+})}})
+
+EFFECT = obj({"items": {"type": "array", "items": obj({
+    "id": {"type": "string"},
+    "effect": {"type": "string", "enum": ["shown", "not_shown"]},
+    "default_proof": {"type": "string", "enum": ["fits", "wrong", "none"]},
+    "quote": {"type": "string"},                    # verbatim code that decides the effect
+    "reason": {"type": "string"},
+})}})
+
 GROUPS = obj({"groups": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}}})
 
 _SOURCED = {"source": {"type": "string"}, "quote": {"type": "string"}}

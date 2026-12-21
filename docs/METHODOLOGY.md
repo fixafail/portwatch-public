@@ -68,7 +68,7 @@ Alterations to translated or replacement shaders that trade mathematical accurac
   `HOST_FLOAT`) where console shaders rely on IEEE-exact arithmetic.
 - Shadow-atlas bit-position swaps, format mismatches, or brightening curves (`sqrt`) altering local
   shadows.
-- Hard shader loop caps combined with pixel `discard`, or excessive negative texture mip-LOD bias
+- Hard shader loop caps, if the code shows that a loop of the game reaches them, or excessive negative texture mip-LOD bias
   (<= -2.0).
 
 ### P3: Forced Overrides & System Changes {#p3}
@@ -160,6 +160,10 @@ A build without a complete audit has no score and no rank.
   look for the part of a name that all variants share, because each project renames its switches. The
   result of every checklist entry is shown on each report. Further lines are found by general word
   patterns. They are dropped only if two AI systems both consider them normal code.
+- **Every switch:** the word patterns would miss a switch with an unusual name. A program therefore lists
+  every environment switch that the code reads. Two AI systems see each one with its comment and
+  the code around it, without the project name. A switch goes to the full audit unless both consider it
+  irrelevant for the picture, the sound, and the defaults.
 - **Two separate audits:** two AI systems from different vendors (Anthropic Claude and OpenAI Codex)
   get exactly the same code, the same related lines from other files, and the same questions. Neither
   learns the other's answer. All systems run without usable tools, and an answer is thrown away if the
@@ -171,12 +175,37 @@ A build without a complete audit has no score and no rank.
 - **Second look:** if a line stays unsettled, for example because the shown part does not contain a
   called function or a default value, each audit names the missing code. A program looks it up in the
   same source, and both audits answer once more. Both get the same added code and do not learn the
-  other's answer or that there was a disagreement.
+  other's answer or that there was a disagreement. If only the proof for a possible penalty is still
+  missing after that, this step is repeated once.
 - **Third check:** a third AI system from another vendor (Google Gemini, through the Antigravity
   program) gets every finding that would cost points or count as Menu Bias, with the same code and both
   explanations. Its only task is to refute the finding. If it copies code that proves the error, the
   finding costs nothing and is listed as "not counted" with the reason. It cannot add a finding or raise
   a penalty.
+- **The effect must be shown:** code that could change something is not enough. Before a finding costs
+  points, both audits answer once more whether the shown code proves a difference in the game. It counts
+  if the difference appears whenever the code runs or in ordinary use, for example on a named GPU, while
+  a shader still compiles, or for ordinary numbers. It does not count if it needs a value or an event that nobody
+  has shown, for example a loop that reaches a limit, an infinite number, or an earlier crash. Such a finding
+  is listed as "effect not shown" and costs nothing. The game's own watchdog is the exception: switching it
+  off is itself the deviation. In the same step both audits check that the quoted default belongs to this switch.
+- **Equal code, equal result:** blind audits can answer differently about the same code. After all builds are
+  audited, each counted line is searched in the other builds: same text in the same function, without
+  the project's own name prefix, or the place where the same switch is read. Where it does not count yet, both audits decide again and see the finding of the other build together
+  with the code of this one. It is added only if both confirm it with a quote from this build, including the default of
+  a switch, and the third check does not refute it. If both show that the finding is wrong, it is
+  taken back in every build. If both show that it does not hold for the same line of another build, the build
+  where it counts is asked again with that reason. If equal code or the same switch was filed in different
+  categories, the lowest filing counts for all. Code sites that are one shortcut in one build are one shortcut
+  in every build. An audit always covers all builds for this reason.
+- **Menu entries:** for every finding that still counts, and for every menu entry that an audit named, a program
+  collects the places in the launcher, settings, and menu code that mention the same names. If one of the two
+  audits proves with a quote that a menu entry brings the original behavior back, the finding is listed with 0 points.
+  An entry that covers only a part of the finding does not count, and neither does a free number or a list of
+  sizes in which no value is marked as the game's own.
+- **Values set by the build itself:** a build can set its own switches at the start, for example in a list of
+  defaults or in the launcher. A program shows these places with their conditions to both audits. If they prove
+  that the build switches the effect off for everyone, the finding costs nothing.
 - **Doubt never costs points:** a deviation counts only if both audits confirm it. If they file it in
   different categories, the lower penalty applies. If only one audit sees a deviation, the finding is
   listed as "not counted" together with both answers. Lines that neither audit could settle are
@@ -184,7 +213,8 @@ A build without a complete audit has no score and no rank.
 - **No partial results:** an audit is published only if every selected line was answered by both
   systems and every finding went through the third check. Until then the last complete audit stays online and the report says which commit it covers.
 - **Release by hand:** the program never publishes on its own. Before an update goes online, new and
-  removed findings and large score changes are compared with the last version. See
+  removed findings and large score changes are compared with the last version. Equal code lines with
+  different results in two builds are listed and read in the source. See
   [How it works](how-it-works.html#release).
 - **Fixes:** a deviation is listed as fixed only if the confirmed code is gone from the whole source.
   Renamed files, edited lines, changed verdicts, and corrections are not counted as fixes.
@@ -215,7 +245,7 @@ linked so that anyone can check the result for themselves.
 
 ### Dispute a finding {#dispute}
 
-If a finding is wrong or a deviation is missing, use the Discord link at the top of the page and name
+If a finding is wrong or a deviation is missing, use the Fluxer link at the top of the page and name
 the build, the file, and the line. A confirmed error is corrected publicly with a reason. For the
 operator's own build the audit rules themselves have to be corrected, for all builds at once.
 

@@ -26,6 +26,7 @@ class FakeAI(ai.Adapter):
         self.name = name
         self.answer, self.report, self.merge, self.select = answer or {}, report, merge, select
         self.calls, self.prompts, self.blocks = [], [], []
+        self.effect, self.equal, self.menu = {}, {}, {}
 
     def _ask(self, prompt, schema, images, tmp):
         props = set(schema["properties"])
@@ -35,6 +36,22 @@ class FakeAI(ai.Adapter):
             self.calls.append("triage")
             return {"selected": [l.split(":", 1)[0] for l in data.splitlines()
                                  if l.startswith("L") and self.select(l)]}, {}
+        if props == {"items"} and "effect" in schema["properties"]["items"]["items"]["properties"]:
+            self.calls.append("effect")
+            quote = lambda b: next(l for l in b.splitlines() if l.startswith(">>"))[2:].split(None, 1)[1]
+            return {"items": [{"effect": "shown", "default_proof": "fits", "quote": quote(b), "reason": "It is left out.",
+                               **self.effect, "id": b.split(" ", 1)[0]} for b in data.split("### ")[1:]]}, {}
+        if props == {"items"} and "result" in schema["properties"]["items"]["items"]["properties"]:
+            self.calls.append("equal")
+            return {"items": [{"result": "applies", "quote": next(l for l in b.splitlines() if l.startswith(">>"))[2:].split(None, 1)[1],
+                               "default_evidence": None, "reason": "The draw is skipped here.", "needs": [],
+                               **(self.equal(b) if callable(self.equal) else self.equal), "id": b.split(" ", 1)[0]}
+                              for b in data.split("### ")[1:]]}, {}
+        if props == {"items"} and "menu" in schema["properties"]["items"]["items"]["properties"]:
+            self.calls.append("menu")
+            return {"items": [{"menu": "no", "quote": "", "default": "on", "default_quote": "", "reason": "There is no entry.", "needs": [],
+                               **(self.menu(b) if callable(self.menu) else self.menu),
+                               "id": b.split(" ", 1)[0]} for b in data.split("### ")[1:]]}, {}
         if props == {"items"} and "refuted" in schema["properties"]["items"]["items"]["properties"]:
             self.calls.append("check")
             self.blocks += data.split("### ")[1:]
@@ -137,8 +154,16 @@ class TestVerdicts(EvalFixture):
         self.change("bake.cpp", "void Bake() {\n  if (skip_bake) return; // HACK: skip the bake draw\n  DrawBake();\n}\n")
         on = {"is_switch": True, "switch_default_on": True, "default_evidence": "static bool skip_bake = true;",
               "menu_switch": True, "menu_evidence": 'AddCheckbox("Baked decor", &skip_bake);'}
-        rep, _ = self.run_eval(FakeAI(on))
+        checked = FakeAI(on)
+        checked.menu = {"menu": "yes", "quote": on["menu_evidence"]}
+        rep, _ = self.run_eval(checked)
         self.assertEqual((self.finding()["state"], rep.fidelity_score), ("menu_switch", 100.0))
+        self.assertIn("Menu entry named by a reviewer: " + on["menu_evidence"], checked.prompts[-1] + "".join(checked.prompts))
+        self.con.execute("DELETE FROM ai_answers")
+        rep, _ = self.run_eval(FakeAI(on))      # the menu check finds that the entry does not switch it off
+        self.assertEqual((self.finding()["state"], self.finding()["menu_evidence"]), ("active", None))
+        self.assertLess(rep.fidelity_score, 100)
+        self.assertIn("There is no entry.", self.finding()["audit_note"])
         self.con.execute("DELETE FROM ai_answers")
         invented = FakeAI({**on, "menu_evidence": 'AddCheckbox("Invented", &x);'})
         rep, _ = self.run_eval(invented, FakeAI(on, name="codex"))
@@ -293,6 +318,49 @@ class TestFixes(EvalFixture):
         self.assertEqual(self.fixes(), 0)
 
 
+class TestSwitches(EvalFixture):
+    """DEC-050: every switch is looked at, also one whose name says nothing."""
+    QUIET = ("".join(f'int s{i} = get(std::getenv("ABC_LEVEL_{i}"));\n' for i in range(5)) +
+             "// Treats inputs as finite.\nbool calm() {\n  return on(std::getenv(\"ABC_CALM\"), true);\n}\n")
+
+    def test_dec050_switch_without_a_telling_name_reaches_the_audit(self):
+        self.change("math.cpp", self.QUIET)
+
+        class Picks(FakeAI):
+            def _ask(self, prompt, schema, images, tmp):
+                if set(schema["properties"]) != {"selected"} or "PORT_" not in prompt.rsplit("<data>", 1)[1]:
+                    return super()._ask(prompt, schema, images, tmp)
+                self.prompts.append(prompt)
+                self.calls.append("switches")
+                items = prompt.rsplit("<data>", 1)[1].split("\nL")[1:]
+                return {"selected": ["L" + i.split(":", 1)[0] for i in items if ">>   return on(" in i]}, {}
+        none = lambda line: False
+        a, b = Picks({"category": "P2"}, select=none), FakeAI({"category": "P2"}, name="codex", select=none)
+        rep, _ = self.run_eval(a, b)
+        self.assertEqual(rep.switches, 6)
+        self.assertIn("switches", a.calls)
+        f = self.finding()
+        self.assertEqual((f["path"], f["line"], f["state"], f["category"]), ("math.cpp", 8, "active", "P2"))
+
+    def test_further_look_only_while_a_proof_for_a_penalty_is_missing(self):
+        self.change("chain.cpp", "bool first_step() {\n  return second_step();\n}\n")
+        self.change("chain2.cpp", "bool second_step() {\n  return true; // default\n}\n")
+        def answer(claim):
+            def f(block):
+                if "return true; // default" in block:
+                    return {}
+                return {**claim, "needs": ["second_step" if "return second_step" in block else "first_step"]}
+            return f
+        open_claim = {"is_switch": True, "switch_default_on": None}
+        rep, _ = self.run_eval(FakeAI(answer(open_claim)), FakeAI(answer(open_claim), name="codex"))
+        self.assertEqual((self.finding()["state"], rep.fidelity_score), ("active", 86.0))
+        unsure = {"verdict": "unclear", "category": None}
+        self.con.execute("DELETE FROM ai_answers")
+        first = FakeAI(answer(unsure))
+        self.run_eval(first, FakeAI(answer(unsure), name="codex"))
+        self.assertEqual(first.calls.count("review"), 2)
+
+
 class TestSecondLook(EvalFixture):
     """Unsettled lines are asked once more with the code the AIs named as missing."""
     HELPER = "bool bake_is_empty() {\n  return true;  // the title submits no bake work\n}\n"
@@ -373,6 +441,41 @@ class TestThirdCheck(EvalFixture):
         with self.assertRaises(ai.AIError):
             self.run_eval(checker=broken)
         self.assertEqual(before, [tuple(r) for r in self.con.execute("SELECT * FROM findings")])
+
+
+class TestEffect(EvalFixture):
+    """DEC-054: confirmed code costs points only if both audits show that it changes the game."""
+
+    def run_effect(self, first=None, second=None, answer=None):
+        a, b = FakeAI(answer), FakeAI(answer, name="codex")
+        a.effect, b.effect = first or {}, second or {}
+        self.con.execute("DELETE FROM ai_answers WHERE kind='effect'")
+        rep, _ = self.run_eval(a, b)
+        return rep, a, self.finding()
+
+    def test_only_a_shown_effect_costs_points(self):
+        rep, a, f = self.run_effect()
+        self.assertEqual((a.calls.count("effect"), f["state"], rep.fidelity_score), (1, "active", 86.0))
+        no = {"effect": "not_shown", "reason": "No loop reaches the limit."}
+        for first, second in ((no, no), (no, None), (None, no), ({"quote": "not in the source"}, None)):
+            rep, _, f = self.run_effect(first, second)
+            self.assertEqual((f["state"], rep.no_effect_shown, rep.fidelity_score), ("possible", 1, 100.0))
+        self.assertIn("No loop reaches the limit.", self.run_effect(no)[2]["audit_note"])
+
+    def test_default_proof_of_another_switch_does_not_count(self):
+        rep, _, f = self.run_effect(None, {"default_proof": "wrong", "reason": "That is the haptics switch."})
+        self.assertEqual((f["state"], rep.fidelity_score), ("held_back", 100.0))
+        self.assertIn("haptics switch", f["audit_note"])
+
+    def test_the_games_own_watchdog_is_the_deviation_itself(self):
+        rep, a, f = self.run_effect({"effect": "not_shown"}, answer={"disables_safety_check": True})
+        self.assertEqual((a.calls.count("effect"), f["state"], rep.fidelity_score), (0, "active", 86.0))
+
+    def test_checklist_shows_the_final_result(self):
+        self.change("bake.cpp", 'void Bake() {\n  if (getenv("LARP_TITLE_WATCHDOG")) return; // skip\n}\n')
+        self.run_effect({"effect": "not_shown"})
+        checks = self.con.execute("SELECT checks FROM scores ORDER BY rowid DESC LIMIT 1").fetchone()[0]
+        self.assertIn('"title_watchdog": "possible"', checks)
 
 
 class TestNotShipped(EvalFixture):

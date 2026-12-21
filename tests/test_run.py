@@ -2,18 +2,28 @@
 import contextlib
 import io
 import msvcrt
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
+from portwatch import __main__ as cli
 from portwatch.__main__ import main
-from portwatch.config import load
+from portwatch.config import AiCfg, Config
 
 
 class TestRunLock(unittest.TestCase):
     def setUp(self):
-        load().data_dir.mkdir(parents=True, exist_ok=True)  # missing in a fresh clone
+        """Own folder without builds: the test neither meets a real run nor could start one."""
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.cfg = Config(data_dir=Path(tmp.name), repos=[], ai=AiCfg(), parallel={"builds": 1})
+        patch = mock.patch.object(cli, "load", lambda: self.cfg)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_second_run_is_skipped_while_first_holds_the_lock(self):
-        cfg = load()
+        cfg = self.cfg
         with open(cfg.data_dir / ".run.lock", "a+") as fh:
             msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
             out = io.StringIO()
@@ -24,7 +34,7 @@ class TestRunLock(unittest.TestCase):
         self.assertIn("still active - skipped", out.getvalue())
 
     def test_manual_writers_wait_for_the_lock(self):
-        cfg = load()
+        cfg = self.cfg
         with open(cfg.data_dir / ".run.lock", "a+") as fh:
             msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
             for cmd in (["crawl"], ["evaluate"], ["build"], ["approve", "x"], ["upload"]):
@@ -35,7 +45,7 @@ class TestRunLock(unittest.TestCase):
             msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
 
     def test_read_only_commands_never_blocked(self):
-        cfg = load()
+        cfg = self.cfg
         with open(cfg.data_dir / ".run.lock", "a+") as fh:
             msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
             out = io.StringIO()

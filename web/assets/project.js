@@ -158,7 +158,8 @@
         f.impact_units > 1 ? h("span", { class: "tag" }, SCOPE_LABEL[f.impact_units] || ("Scope " + f.impact_units)) : null,
         f.decided_by === "operator" ? h("span", { class: "tag warn" }, "operator decision, not confirmed by the audits") : null,
         f.decided_by === "both" && f.state !== "held_back" ? h("span", { class: "tag ok" }, "confirmed by both audits") : null,
-        f.state === "held_back" ? h("span", { class: "tag warn" }, "audits disagree (0 pts)") : null,
+        f.state === "held_back" ? h("span", { class: "tag warn" }, "not counted (0 pts)") : null,
+        f.state === "possible" ? h("span", { class: "tag" }, "effect in the game not shown (0 pts)") : null,
         f.state === "opt_in" ? h("span", { class: "tag ok" }, "off by default (0 pts)") : null,
         f.state === "upper_limit" ? h("span", { class: "tag ok" }, "limits a top level only (0 pts)") : null,
         f.state === "menu_switch" ? h("span", { class: "tag ok" }, "on by default, menu switch (0 pts)") : null,
@@ -172,6 +173,7 @@
       f.second_reason ? h("p", { class: "note" }, h("b", {}, "Other audit: "), f.second_reason) : null,
       h("div", { class: "meta" },
         PW.ext(f.url, `${f.path}:${f.line} ->`),
+        f.quote_url ? [h("span", {}, "|"), PW.ext(f.quote_url, `quoted code in line ${f.quote_line} ->`)] : null,
         f.introduced_in && f.introduced_url ? [h("span", {}, "|"), PW.ext(f.introduced_url, "introduced " + f.introduced_in.slice(0, 8))] : null,
         f.removed_in && f.removed_url ? [h("span", {}, "|"), PW.ext(f.removed_url, "removed " + f.removed_in.slice(0, 8))] : null),
       h("blockquote", { class: "mono" + (isFix ? " fix-quote" : "") }, f.quote || ""),
@@ -180,7 +182,8 @@
       (f.more_sites || []).length ? h("details", { class: "drawer" },
         h("summary", {}, `${f.more_sites.length} more code site${f.more_sites.length === 1 ? "" : "s"} of the same shortcut (counted once)`),
         ...f.more_sites.map(s => h("div", {},
-          h("div", { class: "meta" }, PW.ext(s.url, `${s.path}:${s.line} ->`)),
+          h("div", { class: "meta" }, PW.ext(s.url, `${s.path}:${s.line} ->`),
+            s.quote_url ? [h("span", {}, "|"), PW.ext(s.quote_url, `quoted code in line ${s.quote_line} ->`)] : null),
           h("blockquote", { class: "mono" }, s.quote || "")))) : null);
   }
 
@@ -237,6 +240,7 @@
   const RESULT = {
     active: ["warn", "confirmed, counts"], menu_switch: ["ok", "on by default, menu switch"],
     upper_limit: ["ok", "limits a top level only, not counted"],
+    possible: ["", "effect in the game not shown, not counted"],
     opt_in: ["ok", "off by default"], held_back: ["warn", "audits disagree, not counted"],
     unclear: ["", "not settled, not counted"], clear: ["ok", "found, no deviation"], no_match: ["", "no matching code"],
   };
@@ -256,9 +260,14 @@
     h("summary", {}, `Limits a quality level, not shown to be below Series X (${upper.length}, 0 Fidelity penalty)`),
     ...upper.map(f => renderFindingItem(f, false))) : null;
 
+  const possible = p.possible_findings || [];
+  const possibleDrawer = possible.length ? h("details", { class: "drawer" },
+    h("summary", {}, `Confirmed code, but no proof that it changes the game (${possible.length}, 0 Fidelity penalty)`),
+    ...possible.map(f => renderFindingItem(f, false))) : null;
+
   const heldBack = p.held_back_findings || [];
   const heldBackDrawer = heldBack.length ? h("details", { class: "drawer" },
-    h("summary", {}, `Not counted: the audits disagree or the third check refuted it (${heldBack.length}, 0 Fidelity penalty)`),
+    h("summary", {}, `Not counted: the audits disagree, a proof does not fit, or the third check refuted it (${heldBack.length}, 0 Fidelity penalty)`),
     ...heldBack.map(f => renderFindingItem(f, false))) : null;
 
   const deviationsCard = card("deviations", `4. Confirmed Engine & Shader Deviations (${ifAudited(engineFindings.length)})`,
@@ -267,6 +276,7 @@
     checksDrawer,
     menuSwDrawer,
     upperDrawer,
+    possibleDrawer,
     optInDrawer,
     heldBackDrawer);
 

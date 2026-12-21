@@ -78,6 +78,12 @@ class RepoCfg:
             return f"{self.web_url}/-/blob/{rev}/{safe_path}{anchor}"
         return f"{self.web_url}/src/commit/{rev}/{safe_path}{anchor}"
 
+    @property
+    def contributors_url(self) -> str:
+        """Page of the hoster that lists the contributors."""
+        page = {"github": "/graphs/contributors", "gitlab": ""}.get(self.host_type, "/activity/contributors")
+        return self.web_url + page
+
     def commit_url(self, sha: str | None) -> str | None:
         if not sha:
             return None

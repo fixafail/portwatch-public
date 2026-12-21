@@ -10,10 +10,11 @@ The scoring rules are on the [Glossary & Rules](methodology.html) page.
 
 1. **Copy the source.** Portwatch copies the public Git repository of a build. The code is only read as
    text. It is never built or started.
-2. **Run the same checklist.** A program searches every build for the same 22 mechanisms, for example
+2. **Run the same checklist.** A program searches every build for the same 23 mechanisms, for example
    draws that are left out while a shader compiles. The result of each entry is printed in the report.
 3. **Collect more lines.** General word patterns such as "skip" or "stub" add further lines. Two AI
-   systems sort them, and a line is dropped only if both consider it normal code.
+   systems sort them, and a line is dropped only if both consider it normal code. The program also lists
+   every environment switch of a build, whatever its name, and both systems sort these in the same way.
 4. **Ask two AI systems.** Claude (`claude-opus-5-5`) and Codex (`gpt-6.3-astra`) come from different
    companies. Both get the same code and the same questions. Neither sees the answer of the other.
 5. **Check the proof.** Each answer has to copy the decisive code. A program checks that this copy
@@ -24,14 +25,26 @@ The scoring rules are on the [Glossary & Rules](methodology.html) page.
 7. **Try to refute it.** A third system from another company, Gemini (`gemini-4-hydrogen-high`), gets
    every finding that would cost points and looks for the error in it. If it proves one with a copy of the
    code, the finding costs nothing. It can only clear findings, never add one.
-8. **Calculate the score.** Several code lines that belong to one shortcut count once. A fixed formula
+8. **Require a visible effect.** Claude and Codex answer whether the code proves a difference in the
+   game. If the difference needs something that nobody has shown, for example a loop that reaches a limit,
+   the finding is listed and costs nothing.
+9. **Treat equal code equally.** The builds share much of their code. If a line counts in one build and the
+   same line in the same function does not count in another one, Claude and Codex look at it again with
+   the finding in front of them. Both must confirm and prove it, otherwise it costs that build nothing. If both
+   find that the finding is wrong, it counts in no build. The lowest penalty for equal code applies to all.
+10. **Look for a menu entry.** A program collects the launcher and menu code that mentions a counted finding,
+   and the places where the build itself sets the switch at the start. If the code proves that a menu entry
+   brings the original behavior back, or that the build switches the effect off itself, the finding stays
+   listed and costs nothing.
+11. **Calculate the score.** Several code lines that belong to one shortcut count once. A fixed formula
    turns the confirmed shortcuts into points. No AI chooses a score.
-9. **Check and release.** The program stops here and does not publish on its own. See the next section.
+12. **Check and release.** The program stops here and does not publish on its own. See the next section.
    Each counted finding links to the file, the line, and the commit.
 
 ## 2. Before an update goes online {#release}
 
-A program lists every new and every removed finding, and marks score changes of 10 points or more. An
+A program lists every new and every removed finding, and marks score changes of 10 points or more. It also
+lists equal code lines that still have different results in two builds. An
 AI assistant (Claude) that works for the operator reads the new findings in the source code. Then the
 operator decides. The upload is locked to exactly the version that was approved.
 
@@ -102,5 +115,5 @@ The full list is under [Security & Limits](methodology.html#limits).
 
 ## 7. Something is wrong? {#wrong}
 
-Use the Discord link at the top and name the build, the file, and the line. See
+Use the Fluxer link at the top and name the build, the file, and the line. See
 [Dispute a finding](methodology.html#dispute).

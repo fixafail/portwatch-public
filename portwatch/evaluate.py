@@ -1,11 +1,14 @@
 """Evaluation pipeline (DEC-040): deterministic detectors, two blind AI reviews, scoring.
 
-1. Detectors and pattern rules pick candidate lines from the complete current code.
-2. Pattern hits are pre-sorted: a line is dropped only if two AIs drop it. Detector hits skip this.
+1. Detectors, pattern rules and the list of all switches pick candidate lines from the complete current code.
+2. Pattern hits and switches are pre-sorted: one is dropped only if two AIs drop it. Detector hits skip this.
 3. Two different AIs review every remaining line separately, with the same prompt and material.
 4. judge.py publishes only what both confirm and prove with quotes; doubt costs the build nothing.
-   A third AI then tries to refute every finding that would cost points (DEC-047).
-5. Code sites of the same shortcut are grouped and count once.
+   A third AI then tries to refute every finding that would cost points (DEC-047), and both audits must
+   show that the rest has an effect in the game (DEC-054).
+5. equal.py compares the builds: the same code line must have the same result everywhere (DEC-055).
+6. What still counts, and every menu entry an audit named, is checked against the menu code and against
+   the values the build itself sets (DEC-056, DEC-057). Code sites of the same shortcut are grouped and count once.
 
 Findings and score of a build are written in one transaction after everything is answered. If any
 answer is missing the build keeps its last complete audit (ANF-22, DEC-002).
@@ -27,10 +30,13 @@ from .parallel import AIPool, Claims
 from .score import BIAS_IDS, Deviation, compute_fidelity
 
 TRIAGE_BATCH = 150
+SWITCH_BATCH = 50
 REVIEW_BATCH = 8
 CONTEXT_RADIUS = 25
 RELATED_LINES = 16
 SECOND_BATCH = 4        # items of the second look are larger
+MENU_LOOKS = 4          # rounds of the menu check; each one after the second shows only new places
+LOOKS = 2               # rounds with looked up code; the second only where a penalty hangs on a proof
 MAX_NEEDS = 10          # names looked up per line, both audits together
 DOC_CHARS = 4000
 PROMPT_CHARS = 100_000
@@ -60,10 +66,15 @@ class EvalReport:
     slug: str
     forensic_signals: int = 0
     candidates: int = 0
+    switches: int = 0           # different switches found in the code
     triaged: int = 0            # lines sent to an AI by this build (the rest came from the cache)
     reviewed: int = 0
     checked: int = 0            # findings the third AI tried to refute
     refuted: int = 0
+    no_effect_shown: int = 0    # confirmed, but nothing shows that it changes the game
+    compared: int = 0           # lines that count in another build and were asked again here
+    equal_added: int = 0        # of these: confirmed here as well
+    in_menu: int = 0            # counted at first, but a menu entry switches it off
     second_looks: int = 0       # lines answered again with the code that was missing
     confirmed_sites: int = 0
     held_back: int = 0
@@ -107,13 +118,21 @@ class Job:
     ask: Callable               # (adapter, items) -> {item key: answer}
 
 
-def _ask_triage(adapter: ai.Adapter, items: list[Item]) -> dict[str, object]:
+def _select(prompt_name: str, adapter: ai.Adapter, items: list[Item]) -> dict[str, object]:
     lines = "\n".join(f"L{n}: {it.text}" for n, it in enumerate(items))
-    res = adapter.ask(ai.load_prompt("hack_triage") + "\n" + ai.wrap_data(lines), schemas.TRIAGE)
+    res = adapter.ask(ai.load_prompt(prompt_name) + "\n" + ai.wrap_data(lines), schemas.TRIAGE)
     chosen = {s.strip() for s in res.data["selected"]}
     if unknown := chosen - {f"L{n}" for n in range(len(items))}:
         raise ai.AIError(f"{adapter.name}: triage answered unknown ids {sorted(unknown)[:5]}")
     return {it.key: f"L{n}" in chosen for n, it in enumerate(items)}
+
+
+def _ask_triage(adapter: ai.Adapter, items: list[Item]) -> dict[str, object]:
+    return _select("hack_triage", adapter, items)
+
+
+def _ask_switches(adapter: ai.Adapter, items: list[Item]) -> dict[str, object]:
+    return _select("hack_switches", adapter, items)
 
 
 def _ask_items(prompt_name: str, schema: dict, adapter: ai.Adapter, items: list[Item]) -> dict[str, object]:
@@ -140,6 +159,14 @@ def _ask_review(adapter: ai.Adapter, items: list[Item]) -> dict[str, object]:
 
 def _ask_check(adapter: ai.Adapter, items: list[Item]) -> dict[str, object]:
     return _ask_items("hack_check", schemas.CHECK, adapter, items)
+
+
+def _ask_effect(adapter: ai.Adapter, items: list[Item]) -> dict[str, object]:
+    return _ask_items("hack_effect", schemas.EFFECT, adapter, items)
+
+
+def _ask_menu(adapter: ai.Adapter, items: list[Item]) -> dict[str, object]:
+    return _ask_items("hack_menu", schemas.MENU, adapter, items)
 
 
 def _run_jobs(con, jobs: list[Job], pool: AIPool) -> None:
@@ -227,6 +254,10 @@ def _candidates(texts: dict[str, str], report: EvalReport,
         c.forensic[s.detector] = s.measurement
     for c in prefilter.scan_texts(texts):
         by_line.setdefault((c.path, c.line), c)
+    switches = prefilter.scan_switches(texts)
+    report.switches = len(switches)
+    for c in switches:
+        by_line.setdefault((c.path, c.line), c).switch = c.switch
     report.candidates = len(by_line)
     return sorted(by_line.values(), key=lambda c: (c.path, c.line))
 
@@ -239,6 +270,7 @@ class Material:
     prompt: str                 # what the AI reads (with line numbers)
     key: str                    # the same without line numbers: moved code stays cached
     second: bool = False        # contains the code that was missing in the first answers
+    names: tuple[str, ...] = ()  # what was looked up for that
 
 
 def _material(texts: dict[str, str], c: prefilter.Candidate, index: prefilter.NameIndex) -> Material:
@@ -254,12 +286,16 @@ def _material(texts: dict[str, str], c: prefilter.Candidate, index: prefilter.Na
 
 
 def _second_look(texts: dict[str, str], chosen: list[prefilter.Candidate], material: list[Material],
-                 answers: dict[tuple[int, str], dict]) -> list[Material]:
-    """Unsettled lines get the code that either AI named as missing. Both AIs then see the same."""
+                 answers: dict[tuple[int, str], dict], only_claims: bool = False) -> list[Material]:
+    """Unsettled lines get the code that either AI named as missing. Both AIs then see the same.
+    `only_claims`: only lines where an audit claims a deviation in effect or lacks a proof for one."""
     wanted: dict[int, list[str]] = {}
     for i, m in enumerate(material):
         pair = [answers[n, m.key] for n in (0, 1)]
-        if judge.combine(*(judge.opinion(a, m.window, m.shown) for a in pair)).state not in judge.UNSETTLED:
+        views = [judge.opinion(a, m.window, m.shown) for a in pair]
+        if judge.combine(*views).state not in judge.UNSETTLED:
+            continue
+        if only_claims and not {v.state for v in views} & {judge.ACTIVE, judge.UNPROVEN}:
             continue
         # sorted: the order must not tell who asked for what
         names = sorted({n.strip() for a in pair for n in a["needs"][:5] if n.strip()})[:MAX_NEEDS]
@@ -270,31 +306,86 @@ def _second_look(texts: dict[str, str], chosen: list[prefilter.Candidate], mater
     for i, names in wanted.items():
         c, m = chosen[i], material[i]
         blocks = lookup.blocks(names, c.path)
+        if m.second:    # a further look must add something
+            blocks = [b for b in blocks if "\n".join(b[2]) not in m.shown]
         if not blocks:
             continue
-        numbered = "\n".join(f"  {p}:\n" + "\n".join(f"  {lo + k:>6}  {t}" for k, t in enumerate(lines))
-                             for p, lo, lines in blocks)
-        plain = "\n".join("\n".join(lines) for _, _, lines in blocks)
-        out[i] = Material(m.window + "\n" + plain, m.related, m.shown + "\n" + plain,
-                          f"{m.prompt}\nMore code from the same repository:\n{numbered}",
-                          _hash(m.key, *[p + "\0" + "\n".join(lines) for p, _, lines in blocks]), True)
+        out[i] = extended(m, blocks)
+        out[i].names = (*m.names, *names)
     return out
+
+
+def _numbered(blocks: list[prefilter.Block]) -> str:
+    return "\n".join(f"  {p}:\n" + "\n".join(f"  {lo + k:>6}  {t}" for k, t in enumerate(lines)) for p, lo, lines in blocks)
+
+
+def _plain(blocks: list[prefilter.Block]) -> str:
+    return "\n".join("\n".join(lines) for _, _, lines in blocks)
+
+
+def extended(m: Material, blocks: list[tuple[str, int, list[str]]]) -> Material:
+    """The same question with more code of the same repository."""
+    blocks = [b for b in blocks if "\n".join(b[2]) not in m.shown]
+    if not blocks:
+        return m
+    plain = _plain(blocks)
+    return Material(m.window + "\n" + plain, m.related, m.shown + "\n" + plain,
+                    f"{m.prompt}\nMore code from the same repository:\n{_numbered(blocks)}",
+                    _hash(m.key, *[p + "\0" + "\n".join(lines) for p, _, lines in blocks]), True, m.names)
 
 
 # ---------------------------------------------------------------- audit of one build
 
+@dataclass
+class Audit:
+    """The answers about one build before they are compared with the other builds and stored."""
+    slug: str
+    repo: sqlite3.Row
+    mirror: Path
+    report: EvalReport
+    not_shipped: tuple[str, ...]
+    cands: list[prefilter.Candidate]
+    line_keys: dict[tuple[str, int], str]
+    material: dict[str, Material]           # line key -> what the AIs saw
+    found: dict[str, dict]                  # line key -> finding
+    checked_lines: list[tuple[str, str, str]]   # check id, line key, result of the two audits
+    unclear: set[str]                       # lines neither confirmed nor cleared
+    checks: dict[str, str] = field(default_factory=dict)    # checklist entry -> final result
+
+    def texts(self) -> dict[str, str]:
+        """Read again when needed: the sources of all builds together are large."""
+        return prefilter.load_texts(self.mirror, self.repo["head_sha"], self.not_shipped)
+
+    @property
+    def names(self) -> dict[str, tuple[str, ...]]:
+        return {k: m.names for k, m in self.material.items()}
+
+    def add_line(self, c: prefilter.Candidate) -> None:
+        if (c.path, c.line) not in self.line_keys:
+            text = verify.normalise(c.text)
+            nth = sum(o.path == c.path and verify.normalise(o.text) == text for o in self.cands)
+            self.cands.append(c)
+            self.line_keys[c.path, c.line] = _hash(c.path, text, str(nth))
+
+
 def scan_deviations(con, repo: sqlite3.Row, mirror: Path, adapter: ai.Adapter, report: EvalReport,
-                    reviewer_adapter: ai.Adapter, upstream: str | None = None,
-                    corrections: list | None = None, triage_adapter: ai.Adapter | None = None,
-                    pool: AIPool | None = None, claims: Claims | None = None,
-                    operator_build: bool = False, precise_reference: dict[str, int] | None = None,
-                    not_shipped: tuple[str, ...] = (), checker: ai.Adapter | None = None) -> None:
+                    reviewer_adapter: ai.Adapter, upstream: str | None = None, corrections: list | None = None,
+                    pool: AIPool | None = None, claims: Claims | None = None, operator_build: bool = False, **kw) -> None:
+    """Audit and store one build on its own, without the comparison with the others."""
     if pool is None:
         with AIPool() as pool:
-            return scan_deviations(con, repo, mirror, adapter, report, reviewer_adapter, upstream,
-                                   corrections, triage_adapter, pool, claims, operator_build, precise_reference,
-                                   not_shipped, checker)
+            return scan_deviations(con, repo, mirror, adapter, report, reviewer_adapter, upstream, corrections,
+                                   pool, claims, operator_build, **kw)
     claims = claims or Claims()
+    audit = audit_build(con, repo, mirror, adapter, report, reviewer_adapter, pool, claims, **kw)
+    settle(con, audit, (adapter, reviewer_adapter), pool, claims, corrections, operator_build)
+    store(con, audit, upstream)
+
+
+def audit_build(con, repo: sqlite3.Row, mirror: Path, adapter: ai.Adapter, report: EvalReport,
+                reviewer_adapter: ai.Adapter, pool: AIPool, claims: Claims,
+                triage_adapter: ai.Adapter | None = None, precise_reference: dict[str, int] | None = None,
+                not_shipped: tuple[str, ...] = (), checker: ai.Adapter | None = None) -> Audit:
     triage = triage_adapter or adapter
     rev = repo["head_sha"]
     texts = prefilter.load_texts(mirror, rev, not_shipped)
@@ -311,9 +402,22 @@ def scan_deviations(con, repo: sqlite3.Row, mirror: Path, adapter: ai.Adapter, r
     answers, report.triaged = _answers(
         con, "triage", _ask_triage, TRIAGE_BATCH,
         [(a, Item(triage_key(ident, c), c.path, f"{c.path}:{c.line}: {c.text}"))
-         for a, ident in sorters for c in cands if not c.forensic],
+         for a, ident in sorters for c in cands if c.hints and not c.forensic],
         pool, claims)
-    chosen = [c for c in cands if c.forensic or any(answers[triage_key(ident, c)] for _, ident in sorters)]
+    # every switch is shown with its comment and code, without path or project name: the same switch in
+    # two builds is one question and gets one answer (DEC-050)
+    switchers = [(a, _identity(a, ai.load_prompt("hack_switches"), schemas.TRIAGE)) for a in (triage, reviewer_adapter)]
+    switch_key = lambda ident, c: _hash("switch", ident, c.switch)
+    more, asked = _answers(
+        con, "triage", _ask_switches, SWITCH_BATCH,
+        [(a, Item(switch_key(ident, c), c.path, f"\n{c.switch}"))
+         for a, ident in switchers for c in cands if c.switch and not c.forensic],
+        pool, claims)
+    answers |= more
+    report.triaged += asked
+    chosen = [c for c in cands if c.forensic
+              or c.hints and any(answers[triage_key(ident, c)] for _, ident in sorters)
+              or c.switch and any(answers[switch_key(ident, c)] for _, ident in switchers)]
 
     # step 3: both AIs get identical material and do not learn about each other
     index = prefilter.NameIndex(texts, [(c.path, c.line) for c in chosen])
@@ -326,41 +430,48 @@ def scan_deviations(con, repo: sqlite3.Row, mirror: Path, adapter: ai.Adapter, r
          for n, a in enumerate((adapter, reviewer_adapter)) for c, m in zip(chosen, material)],
         pool, claims)
 
-    first_round = {(n, m.key): answers[review_key(n, m)] for m in material for n in (0, 1)}
-    material = _second_look(texts, chosen, material, first_round)
-    more, asked = _answers(
-        con, "review", _ask_review, SECOND_BATCH,
-        [(a, Item(review_key(n, m), c.path, m.prompt))
-         for n, a in enumerate((adapter, reviewer_adapter)) for c, m in zip(chosen, material) if m.second],
-        pool, claims)
-    answers |= more
-    report.reviewed += asked
+    for look in range(LOOKS):
+        before = material
+        given = {(n, m.key): answers[review_key(n, m)] for m in material for n in (0, 1)}
+        material = _second_look(texts, chosen, material, given, only_claims=look > 0)
+        more, asked = _answers(
+            con, "review", _ask_review, SECOND_BATCH,
+            [(a, Item(review_key(n, m), c.path, m.prompt))
+             for n, a in enumerate((adapter, reviewer_adapter))
+             for c, m, old in zip(chosen, material, before) if m is not old],
+            pool, claims)
+        answers |= more
+        report.reviewed += asked
     report.second_looks = sum(m.second for m in material)
 
     # step 4: one verdict per line
     found: dict[str, dict] = {}
     shown: dict[str, Material] = {}
-    checks: dict[str, str] = {}  # check id -> strongest result among its lines
+    checked_lines: list[tuple[str, str, str]] = []   # check id, line key, result of the two audits
     line_keys = _line_keys(cands)
+    unclear: set[str] = set()
     for c, m in zip(chosen, material):
         first, second = (answers[review_key(n, m)] for n in (0, 1))
+        shown[line_keys[c.path, c.line]] = m
         a, b = (judge.opinion(x, m.window, m.shown) for x in (first, second))
         report.quotes_rejected += sum(o.state == judge.UNPROVEN and bool(o.why) for o in (a, b))
         v = judge.combine(a, b)
-        for check in c.forensic or ():
-            checks[check] = max(checks.get(check, judge.CLEAR), v.state, key=judge.BY_WEIGHT.index)
+        checked_lines += [(check, line_keys[c.path, c.line], v.state) for check in c.forensic or ()]
         if v.state == judge.CLEAR:
             continue
         if v.state == judge.UNCLEAR:
-            report.unresolved += 1
+            unclear.add(line_keys[c.path, c.line])
             continue
         # the text comes from an AI whose claim matches the result
         lead, other = (first, second) if a.state in judge.CLAIMS | {judge.UNPROVEN} else (second, first)
         if v.state in (judge.MENU_SWITCH, judge.UPPER_LIMIT) and a.state != v.state:
             lead, other = second, first
-        shown[line_keys[c.path, c.line]] = m
+        # a menu entry named by an audit is a claim until the menu check has seen the menu code (DEC-057)
+        state = judge.ACTIVE if (v.state == judge.MENU_SWITCH and v.pillar == "engine"
+                                 and not lead["disables_safety_check"]) else v.state
         found[line_keys[c.path, c.line]] = {
-            "state": v.state, "pillar": v.pillar, "category": v.category, "impact_units": v.units,
+            "line_key": line_keys[c.path, c.line],
+            "state": state, "pillar": v.pillar, "category": v.category, "impact_units": v.units,
             "path": c.path, "line": c.line, "line_text": c.text, "quote": lead["quote"],
             "default_evidence": lead["default_evidence"], "menu_evidence": lead["menu_evidence"],
             "is_switch": int(lead["is_switch"]), "safety_check": int(lead["disables_safety_check"]),
@@ -371,11 +482,132 @@ def scan_deviations(con, repo: sqlite3.Row, mirror: Path, adapter: ai.Adapter, r
         }
     if checker:
         _third_check(con, found, shown, checker, pool, claims, report)
-    _apply_overrides(found, cands, line_keys, repo["slug"], corrections, operator_build, report)
+    _effect_check(con, found, shown, (adapter, reviewer_adapter), pool, claims, report)
+    return Audit(repo["slug"], repo, mirror, report, not_shipped, cands, line_keys, shown, found, checked_lines, unclear)
 
-    # step 5: count shortcuts, not lines
-    _group(con, found, (adapter, reviewer_adapter), pool, claims)
-    _store_audit(con, repo, mirror, texts, found, checks, upstream, report, not_shipped)
+
+def settle(con, audit: Audit, adapters: tuple[ai.Adapter, ai.Adapter], pool: AIPool, claims: Claims,
+           corrections: list | None = None, operator_build: bool = False) -> None:
+    """Step 6: menu entries, operator corrections, and which sites are one shortcut."""
+    found, report = audit.found, audit.report
+    _menu_check(con, audit, adapters, pool, claims)
+    _apply_overrides(found, audit.cands, audit.line_keys, audit.slug, corrections, operator_build, report)
+    # the checklist shows the final result: strongest one among the lines of an entry
+    for check, k, state in audit.checked_lines:
+        final = found[k]["state"] if k in found else state if state == judge.UNCLEAR else judge.CLEAR
+        audit.checks[check] = max(audit.checks.get(check, judge.CLEAR), final, key=judge.BY_WEIGHT.index)
+    report.unresolved = len(audit.unclear - found.keys())
+    # count shortcuts, not lines
+    _group(con, found, adapters, pool, claims)
+
+
+def store(con, audit: Audit, upstream: str | None = None) -> None:
+    """Step 7: findings and score of one build, written at once."""
+    _store_audit(con, audit.repo, audit.mirror, audit.texts(), audit.found, audit.checks, upstream, audit.report,
+                 audit.not_shipped)
+
+
+def _claim(f: dict) -> str:
+    return (f"Finding: {f['pillar']} {f['category']}\n  code: {f['quote']}\n"
+            + (f"  proof that it is on by default: {f['default_evidence']}\n" if f["default_evidence"] else "")
+            + f"  first reviewer: {f['reason']}\n  second reviewer: {f['second_reason']}")
+
+
+def _effect_check(con, found: dict[str, dict], shown: dict[str, Material], adapters: tuple[ai.Adapter, ai.Adapter],
+                  pool: AIPool, claims: Claims, report: EvalReport) -> None:
+    """Engine findings keep their penalty only if both audits show the effect. The game's own watchdog
+    being off is the deviation itself (DEC-017), and a stock default is in effect by definition."""
+    idents = [_identity(a, ai.load_prompt("hack_effect"), schemas.EFFECT) for a in adapters]
+    items: dict[str, list[Item]] = {}
+    for k, f in found.items():
+        if f["state"] == judge.ACTIVE and f["pillar"] == "engine" and not f["safety_check"]:
+            claim = _claim(f)
+            items[k] = [Item(_hash("effect", ident, shown[k].key, claim), f["path"], f"{shown[k].prompt}\n{claim}")
+                        for ident in idents]
+    answers, _ = _answers(con, "effect", _ask_effect, SECOND_BATCH,
+                          [(a, pair[n]) for n, a in enumerate(adapters) for pair in items.values()], pool, claims)
+    for k, pair in items.items():
+        a, b = (answers[it.key] for it in pair)
+        state = judge.effect(a, b, shown[k].shown)
+        if state == judge.ACTIVE:
+            continue
+        report.no_effect_shown += state == judge.POSSIBLE
+        doubt = next((x for x in (a, b) if (x["default_proof"] == "wrong" if state == judge.HELD_BACK
+                                            else x["effect"] == "not_shown")), None)
+        text = ("The quoted default belongs to something else." if state == judge.HELD_BACK else
+                "Both audits confirmed the code, but not that it changes something in the game.")
+        found[k] |= {"state": state, "audit_note": text + (f" {clean_prose(doubt['reason'])}" if doubt else "")}
+
+
+def _menu_check(con, audit: Audit, adapters: tuple[ai.Adapter, ai.Adapter], pool: AIPool, claims: Claims) -> None:
+    """The blind audits see one place each: they can miss the menu entry of a switch, or name one that changes only
+    a part. Here a program collects the mentions in launcher, settings and menu code, once more under the names the
+    AIs ask for, and the places where the build itself sets the switches. The game's own watchdog stays P1 (DEC-017)."""
+    found, report = audit.found, audit.report
+    todo = {k: f for k, f in found.items()
+            if f["state"] == judge.ACTIVE and f["pillar"] == "engine" and not f["safety_check"] and k in audit.material}
+    if not todo:
+        return
+    texts = audit.texts()
+    search = prefilter.MenuCode(texts)
+    switches = {k: prefilter.switch_names(f["line_text"], f["quote"], f["default_evidence"], audit.material[k].shown)
+                for k, f in todo.items()}
+    sets = prefilter.setters(texts, set().union(*switches.values()))
+    set_by = {k: list(dict.fromkeys((p, lo, "\n".join(ls)) for n in sorted(names) for p, lo, ls in sets.get(n, ())))
+              for k, names in switches.items()}
+    set_by = {k: [(p, lo, t.split("\n")) for p, lo, t in bs] for k, bs in set_by.items()}
+    claimed = {k for k, f in todo.items() if f["menu_evidence"]}
+    said: dict[str, str] = {}
+    idents = [_identity(a, ai.load_prompt("hack_menu"), schemas.MENU) for a in adapters]
+    needs: dict[str, set[str]] = {k: set() for k in todo}
+    seen: dict[str, set[tuple[str, int]]] = {k: set() for k in todo}
+    shown_code = ""     # an answer may quote the entry from the question next to it
+    for look in range(MENU_LOOKS):
+        items: dict[str, tuple[str, list[Item]]] = {}
+        for k in needs:
+            f, m = found[k], audit.material[k]
+            own = (f["line_text"], f["quote"], f["default_evidence"])
+            if look < 2:
+                now: set[tuple[str, int]] = set()
+                code = search.mentions(needs[k], prefilter.switch_names(*own) | prefilter.names_in(*own[1:]),
+                                       prefilter.switch_names(m.shown), seen=now)
+                seen[k] |= now
+            elif not (code := search.mentions(needs[k], seen=seen[k])):
+                continue
+            more = (f"Possible menu code:\n{code or '  (no mention found)'}"
+                    + (f"\nPlaces that set the switches:\n{_numbered(set_by[k])}" if set_by[k] else "")
+                    + (f"\nMenu entry named by a reviewer: {f['menu_evidence']}" if k in claimed else ""))
+            text = f"{m.prompt}\n{_claim(f)}\n{more}"
+            items[k] = code, [Item(_hash("menu", ident, m.key, _claim(f), more), f["path"], text) for ident in idents]
+        answers, _ = _answers(con, "menu", _ask_menu, SECOND_BATCH,
+                              [(a, pair[n]) for n, a in enumerate(adapters) for _, pair in items.values()], pool, claims)
+        missing: dict[str, set[str]] = {}
+        shown_code = "\n".join([shown_code, *(code for code, _ in items.values())])
+        for k, (_, pair) in items.items():
+            a, b = (answers[it.key] for it in pair)
+            said[k] = clean_prose(a["reason"])
+            if proof := judge.off_at_start(a, b, _plain(set_by[k])):
+                found[k] |= {"state": judge.OPT_IN, "default_evidence": proof["default_quote"], "menu_evidence": None,
+                             "audit_note": f"The build itself switches this off at the start. {clean_prose(proof['reason'])}"}
+            elif proof := judge.menu(a, b, shown_code + "\n" + audit.material[k].shown):
+                found[k] |= {"state": judge.MENU_SWITCH, "menu_evidence": proof["quote"],
+                             "audit_note": f"The player can switch this off in a menu. {clean_prose(proof['reason'])}"}
+            elif names := {n for x in (a, b) for n in prefilter.names_in(*x["needs"][:5])}:
+                missing[k] = names
+        needs = missing
+    for k in claimed:
+        if found[k]["state"] == judge.ACTIVE:
+            found[k] |= {"menu_evidence": None, "audit_note":
+                         f"An audit named a menu entry. The menu code does not show that it switches this off. {said[k]}"}
+    # one switch, one menu entry: it covers every site that depends on the same switch
+    entry = {s: f for f in found.values() if f["state"] == judge.MENU_SWITCH
+             for s in prefilter.switch_names(f["line_text"], f["quote"])}
+    for k, f in todo.items():
+        named = {n.split("_", 1)[-1] for n in prefilter.names_in(f["line_text"], f["quote"])}
+        if f["state"] == judge.ACTIVE and (same := sorted(named & entry.keys())):
+            f |= {"state": judge.MENU_SWITCH, "menu_evidence": entry[same[0]]["menu_evidence"],
+                  "audit_note": "The player can switch this off in a menu, as the other code of the same switch shows."}
+    report.in_menu = sum(f["state"] == judge.MENU_SWITCH for f in todo.values())
 
 
 def _third_check(con, found: dict[str, dict], shown: dict[str, Material], checker: ai.Adapter, pool: AIPool,
@@ -386,12 +618,10 @@ def _third_check(con, found: dict[str, dict], shown: dict[str, Material], checke
     for k, f in found.items():
         if f["state"] != judge.ACTIVE:
             continue
-        claim = (f"Finding: {f['pillar']} {f['category']}\n  code: {f['quote']}\n"
-                 + (f"  proof that it is on by default: {f['default_evidence']}\n" if f["default_evidence"] else "")
-                 + f"  first reviewer: {f['reason']}\n  second reviewer: {f['second_reason']}")
+        claim = _claim(f)
         items[k] = Item(_hash("check", ident, shown[k].key, claim), f["path"], f"{shown[k].prompt}\n{claim}")
     answers, _ = _answers(con, "check", _ask_check, SECOND_BATCH, [(checker, it) for it in items.values()], pool, claims)
-    report.checked = len(items)
+    report.checked += len(items)
     for k, it in items.items():
         a = answers[it.key]
         if judge.refuted(a, shown[k].shown):
@@ -447,7 +677,7 @@ def _apply_overrides(found: dict[str, dict], cands: list[prefilter.Candidate],
 
 def _group(con, found: dict[str, dict], adapters: tuple[ai.Adapter, ai.Adapter], pool: AIPool, claims: Claims) -> None:
     """Both AIs sort the engine findings into shortcuts; a pair is separate only if both say so."""
-    for state in (judge.ACTIVE, judge.MENU_SWITCH, judge.UPPER_LIMIT, judge.OPT_IN):
+    for state in (judge.ACTIVE, judge.MENU_SWITCH, judge.UPPER_LIMIT, judge.POSSIBLE, judge.OPT_IN):
         members = {k: f for k, f in found.items() if f["pillar"] == "engine" and f["state"] == state}
         ids = {f"G{n}": k for n, k in enumerate(sorted(members, key=lambda k: (members[k]["path"], members[k]["line"])))}
         partitions = []

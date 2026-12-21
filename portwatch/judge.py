@@ -18,12 +18,13 @@ ACTIVE = "active"            # deviation (or stock default) in effect without th
 OPT_IN = "opt_in"            # off by default: 0 points
 MENU_SWITCH = "menu_switch"  # on by default, but the player can switch it off in a menu: 0 points
 UPPER_LIMIT = "upper_limit"  # caps a quality level, not shown to be below Series X: 0 points (DEC-049)
+POSSIBLE = "possible"        # confirmed code, but not shown to change anything in the game: 0 points (DEC-054)
 UNPROVEN = "unproven"        # claimed, but a required quote is missing or not in the source
 UNCLEAR = "unclear"
 HELD_BACK = "held_back"      # the two AIs do not agree: 0 points, shown with both answers
 CLAIMS = {ACTIVE, OPT_IN, MENU_SWITCH, UPPER_LIMIT}
 UNSETTLED = {UNCLEAR, HELD_BACK}
-BY_WEIGHT = (CLEAR, UNCLEAR, HELD_BACK, OPT_IN, UPPER_LIMIT, MENU_SWITCH, ACTIVE)  # what a checklist entry reports
+BY_WEIGHT = (CLEAR, UNCLEAR, HELD_BACK, OPT_IN, POSSIBLE, UPPER_LIMIT, MENU_SWITCH, ACTIVE)  # what a checklist entry reports
 
 
 @dataclass(frozen=True)
@@ -102,6 +103,48 @@ def combine(a: Opinion, b: Opinion) -> Verdict:
 def refuted(answer: dict, shown: str) -> bool:
     """Third check (DEC-047): it can only clear a finding, and only with a quote from the shown code."""
     return bool(answer["refuted"] and answer["ground"] and verify.code_quote_in(answer["quote"], shown))
+
+
+def effect(a: dict, b: dict, shown: str) -> str:
+    """DEC-054: a confirmed finding costs points only if both audits show its effect with a quote and
+    neither finds that the proof of the default belongs to something else."""
+    if "wrong" in (a["default_proof"], b["default_proof"]):
+        return HELD_BACK
+    ok = all(x["effect"] == "shown" and verify.code_quote_in(x["quote"], shown) for x in (a, b))
+    return ACTIVE if ok else POSSIBLE
+
+
+def equal_answer(x: dict, shown: str, is_switch: bool) -> str:
+    """An answer without a quote is no answer; for a switch the default of this build must be proven as well."""
+    if x["result"] == "unclear" or not verify.code_quote_in(x["quote"], shown):
+        return "unclear"
+    if x["result"] == "applies" and is_switch and not verify.code_quote_in(x["default_evidence"], shown):
+        return "unclear"
+    return x["result"]
+
+
+def equal(a: str, b: str) -> str:
+    """DEC-055: a finding of another build, asked for the same code of this one. It needs both to add
+    points, and both to take the finding back."""
+    results = {a, b}
+    if results == {"applies"}:
+        return ACTIVE
+    if results == {"wrong"}:
+        return "wrong"
+    if results <= {"differs", "wrong"}:
+        return "differs"
+    return HELD_BACK if "applies" in results else CLEAR
+
+
+def menu(a: dict, b: dict, code: str) -> dict | None:
+    """DEC-056: the answer that proves a menu entry which switches a counted effect off. One proof is
+    enough: doubt never costs points."""
+    return next((x for x in (a, b) if x["menu"] == "yes" and verify.code_quote_in(x["quote"], code)), None)
+
+
+def off_at_start(a: dict, b: dict, code: str) -> dict | None:
+    """DEC-057: the answer that proves that the build itself switches the effect off at every start."""
+    return next((x for x in (a, b) if x["default"] == "off" and verify.code_quote_in(x["default_quote"], code)), None)
 
 
 def merge_groups(ids: list[str], *partitions: list[list[str]]) -> dict[str, str]:

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from portwatch import __main__ as cli
-from portwatch import release
+from portwatch import db, release
 
 
 def finding(**extra):
@@ -54,6 +54,24 @@ class TestRelease(unittest.TestCase):
         self.assertTrue(self.upload())
         (self.site / "index.html").write_text("<p>ho</p>", encoding="utf-8")   # same size, other content
         self.assertFalse(self.upload())
+
+    def test_dec051_equal_code_with_different_results_is_listed(self):
+        con = db.connect(self.data / "t.db")
+        self.addCleanup(con.close)
+        rows = [("o/a", "active", 'on("LARP_TURN_LIMIT")'), ("o/b", "held_back", 'on("VCRR_TURN_LIMIT")'),
+                ("o/a", "active", "same()"), ("o/b", "active", "same()"), ("o/a", "active", "only_here()")]
+        for i, slug in enumerate(("o/a", "o/b"), 1):
+            con.execute("INSERT INTO repos(id, slug, url) VALUES (?,?,'u')", (i, slug))
+        for n, (slug, state, text) in enumerate(rows):
+            con.execute("INSERT INTO findings(repo_id, line_key, state, pillar, category, impact_units, group_key, path, line,"
+                        " line_text, quote, is_switch, safety_check, reason, technical_note, decided_by, seen_sha)"
+                        " VALUES (?,?,?,'engine','P3',1,'g','a.rs',?,?,'q',0,0,'r','t','both','s')",
+                        (1 if slug == "o/a" else 2, str(n), state, n + 1, text))
+        out = "\n".join(release.unequal(con))
+        self.assertIn("held_back P3  o/b  a.rs:2", out)
+        self.assertNotIn("same()", out)
+        self.assertNotIn("only_here", out)
+        self.assertIn(out, release.review(self.data, con))
 
     def test_review_lists_new_and_vanished_findings_and_large_changes(self):
         self.assertIn("everything is new", release.review(self.data))

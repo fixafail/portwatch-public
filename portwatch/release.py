@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 from pathlib import Path
+
+from .equal import neutral
 
 JUMP = 10.0   # score changes from here on are marked for a closer look
 
@@ -57,14 +60,35 @@ def compare(old: dict | None, new: dict) -> list[str]:
     return out + [f"{slug}: no longer listed" for slug in sorted(before)]
 
 
-def review(data_dir: Path) -> str:
+
+
+def unequal(con) -> list[str]:
+    """The same code line with another result in another listed build (DEC-051). That can be right, because
+    defaults differ, but it has to be read in the source before the release."""
+    lines: dict[str, list] = {}
+    for r in con.execute("""SELECT r.slug, f.state, f.category, f.path, f.line, f.line_text FROM findings f
+                            JOIN repos r ON r.id = f.repo_id
+                            WHERE r.gone_since IS NULL AND f.state NOT IN ('fixed', 'withdrawn')
+                            ORDER BY r.slug, f.path, f.line"""):
+        # `LARP_X` and `VCRR_X` are the same switch
+        lines.setdefault(neutral(r["line_text"]), []).append(r)
+    out = []
+    for text, rows in sorted(lines.items()):
+        results = {(r["state"], r["category"]) for r in rows}
+        if len(results) > 1 and len({r["slug"] for r in rows}) > 1 and any(s == "active" for s, _ in results):
+            out.append(f"  {text[:110]}")
+            out += [f"      {r['state']} {r['category']}  {r['slug']}  {r['path']}:{r['line']}" for r in rows]
+    return ["Same code line, different result:", *out] if out else ["No equal code line has different results."]
+
+
+def review(data_dir: Path, con=None) -> str:
     site_dir, approved, online = _paths(data_dir)
     current = site_id(site_dir)
     old = json.loads(online.read_text(encoding="utf-8")) if online.exists() else None
     new = json.loads((site_dir / "data" / "projects.json").read_text(encoding="utf-8"))
     head = "Compared with the version online:" if old else "Nothing was released from here yet, so everything is new:"
     done = approved.exists() and approved.read_text(encoding="utf-8").strip() == current
-    return "\n".join([head, *compare(old, new), "",
+    return "\n".join([head, *compare(old, new), "", *(unequal(con) + [""] if con else []),
                       f"id {current}: " + ("approved" if done else f"NOT approved (python -m portwatch approve {current})")])
 
 

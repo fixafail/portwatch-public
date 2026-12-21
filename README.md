@@ -37,7 +37,7 @@ does not change the settings of these tools.
 python -m unittest discover -s tests -t .      offline tests, no AI account needed
 python -m tests.live_ai_check                  checks that the AI systems cannot reach local files
 python -m portwatch crawl                      copies the public repositories listed in config.toml
-python -m portwatch evaluate --repo owner/name audits one build (uses your AI accounts)
+python -m portwatch evaluate                   audits all builds (uses your AI accounts)
 python -m portwatch build                      writes the website to data/site
 python -m portwatch review                     lists what changed since the last upload
 python -m portwatch approve ID                 releases exactly this version for upload
@@ -50,7 +50,7 @@ This file is never committed.
 
 ## Documents
 
-- [How it works](docs/HOW_IT_WORKS.md) and [Glossary & Rules](docs/METHODOLOGY.md): the pages of the website.
+- [How it works](docs/HOW_IT_WORKS.md), [Glossary & Rules](docs/METHODOLOGY.md), and [Code Evolution](docs/EVOLUTION.md): the pages of the website.
   `SOURCE_URL` in the first one is replaced with the address of this repository.
 - [KONZEPT.md](docs/KONZEPT.md), [entscheidungen.md](docs/entscheidungen.md):
   concept and decisions, in German.

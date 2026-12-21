@@ -67,7 +67,19 @@ class TestNothingIsExecuted(unittest.TestCase):
         for cli in ('_resolve("claude"', '_resolve("codex"', '_resolve("agy"'):
             self.assertIn(cli, src["ai.py"])
 
+    def test_upload_can_use_its_own_key_and_ssh_program(self):
+        with mock.patch.dict(os.environ, {"PORTWATCH_SSH_KEY": __file__, "PORTWATCH_SSH": "C:/Git/ssh.exe"}):
+            self.assertEqual(upload._key(), ["-i", __file__, "-o", "IdentitiesOnly=yes"])
+            self.assertEqual(upload._ssh(), "C:/Git/ssh.exe")
+        with mock.patch.dict(os.environ, {"PORTWATCH_SSH_KEY": "no/such/key", "PORTWATCH_SSH": "C:/x/cmd.exe"}):
+            self.assertRaises(SystemExit, upload._key)
+            self.assertRaises(SystemExit, upload._ssh)
+
     def test_upload_prefers_windows_openssh(self):
+        own = mock.patch.dict(os.environ)      # a local .env must not change this test
+        own.start()
+        self.addCleanup(own.stop)
+        os.environ.pop("PORTWATCH_SSH", None)
         with mock.patch("portwatch.upload.os.name", "nt"), \
                 mock.patch.dict(os.environ, {"SystemRoot": r"C:\WinTest"}), \
                 mock.patch.object(Path, "exists", return_value=True):

@@ -194,6 +194,27 @@ class TestNameIndex(unittest.TestCase):
 
 
 
+class TestSwitches(unittest.TestCase):
+    def build(self, prefix):
+        reads = "".join(f'fn s{i}() {{ std::env::var("{prefix}_NAME_{i}"); }}\n' for i in range(5))
+        return {"a/lib.rs": reads + 'log("x", "%s_NAME_1");\n' % prefix + 'env::var("CARGO_MANIFEST_DIR");\n',
+                "a/math.rs": f'/// Treats inputs as finite. Default on.\nfn calm() -> bool {{\n    flag("{prefix}_CALM", true)\n}}\n',
+                "a/tests/x.rs": f'env::var("{prefix}_ONLY_TEST");\n',
+                "a/print.rs": f'println!("{prefix}_CALM");\n// "{prefix}_COMMENT"\n'}
+
+    def test_dec050_every_switch_is_listed_once_whatever_its_name(self):
+        found = prefilter.scan_switches(self.build("VCRR"))
+        self.assertEqual(sorted((c.path, c.line) for c in found), [("a/lib.rs", i) for i in range(1, 6)] + [("a/math.rs", 3)])
+        calm = next(c for c in found if c.path == "a/math.rs")
+        self.assertIn("Default on.", calm.switch)
+        self.assertIn('>>     flag("PORT_CALM", true)', calm.switch)
+
+    def test_dec050_same_switch_in_two_builds_is_the_same_question(self):
+        shown = [[c.switch for c in prefilter.scan_switches(self.build(p))] for p in ("VCRR", "LARP")]
+        self.assertEqual(*shown)
+        self.assertNotIn("VCRR", str(shown))
+
+
 class TestDefinitions(unittest.TestCase):
     TEXTS = {
         "src/dlss.rs": "/// Asks for a scale.\npub fn ask_scale(v: f32) {\n    if v > 1.0 {\n        return;\n    }\n"
@@ -220,6 +241,15 @@ class TestDefinitions(unittest.TestCase):
     def test_sentences_unknown_and_ambiguous_names_give_nothing(self):
         for name in ("the body of ask_scale", "nothing_like_this", "self", "", "../../etc/passwd", "install"):
             self.assertEqual(self.look(name), [], name)
+
+    def test_dec050_short_name_is_found_only_in_the_named_module(self):
+        """`switch::on` holds the default of many switches; it was ignored because of its length."""
+        texts = {"core/src/switch.rs": "pub fn on(name: &str) -> bool {\n    read(name) == 1\n}\n",
+                 "a/hooks.rs": "fn go() {\n    if larp_core::switch::on(\"X\") {}\n}\n", "b/x.rs": "fn on() {}\n"}
+        look = lambda n: prefilter.Definitions(texts, {n}).blocks([n], "a/hooks.rs")
+        self.assertEqual([b[0] for b in look("larp_core::switch::on")][:1], ["core/src/switch.rs"])
+        self.assertNotIn("b/x.rs", [b[0] for b in look("larp_core::switch::on")])
+        self.assertEqual((look("on"), look("other::on")), ([], []))
 
     def test_size_is_limited(self):
         texts = {"a.rs": "".join(f"fn f_{i:03}() {{\n" + "    call();\n" * 60 + "}\n" for i in range(90))}

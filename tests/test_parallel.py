@@ -27,7 +27,7 @@ class SlowAI(FakeAI):
         self.delay, self.fail_on = delay, fail_on
         self.lock = threading.Lock()
         self.active = self.peak = 0
-        self.lines = []
+        self.lines, self.effect_lines, self.menu_lines = [], [], []
 
     def _ask(self, prompt, schema, images, tmp):
         with self.lock:
@@ -38,8 +38,10 @@ class SlowAI(FakeAI):
             if self.fail_on and self.fail_on in prompt:
                 raise ai.AIError("simulated limit")
             if set(schema["properties"]) == {"items"}:
+                fields = schema["properties"]["items"]["items"]["properties"]
+                seen = self.effect_lines if "effect" in fields else self.menu_lines if "menu" in fields else self.lines
                 with self.lock:
-                    self.lines += [l for l in prompt.splitlines() if l.startswith(">>")]
+                    seen.extend(l for l in prompt.splitlines() if l.startswith(">>"))
             return super()._ask(prompt, schema, images, tmp)
         finally:
             with self.lock:
@@ -65,7 +67,7 @@ class TestTriageIds(EvalFixture):
         self.assertTrue(any("larpcity/larp not crawled" in n for n in rep.notes))
 
 
-class TestParallelRun(CrawlFixture):
+class ParallelFixture(CrawlFixture):
     N = 4
 
     def setUp(self):
@@ -106,6 +108,8 @@ class TestParallelRun(CrawlFixture):
         claude, codex = SlowAI("claude", **kw), SlowAI("codex")
         return {"primary": claude, "triage": claude, "reviewer": codex, "checker": SlowAI("antigravity")}
 
+
+class TestParallelRun(ParallelFixture):
     def test_builds_run_at_once_shared_lines_reviewed_once_limits_kept(self):
         rc, out = self.run_cli(cli.cmd_crawl)
         self.assertEqual((rc, out.count("first clone")), (0, self.N), out)
@@ -118,6 +122,8 @@ class TestParallelRun(CrawlFixture):
         self.assertEqual(roles["reviewer"].peak, 2)
         self.assertEqual(len(roles["reviewer"].lines), 25 + self.N)
         self.assertEqual(len(roles["checker"].lines), 25 + self.N)   # every counted line, once
+        self.assertEqual([(len(roles[r].effect_lines), len(roles[r].menu_lines)) for r in ("primary", "reviewer")],
+                         [(25 + self.N, 25 + self.N)] * 2)
         # every build still gets all of its findings and a score
         self.assertEqual(self.rows("SELECT COUNT(*) FROM findings GROUP BY repo_id"), [(26,)] * self.N)
         self.assertEqual(len(self.rows("SELECT * FROM scores")), self.N)

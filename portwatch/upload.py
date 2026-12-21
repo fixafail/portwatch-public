@@ -8,6 +8,8 @@ Visitors never see a half-uploaded site; the last KEEP releases stay for a rollb
 Settings (.env, never committed):
     PORTWATCH_SSH_HOST=my-server          # host alias from ~/.ssh/config
     PORTWATCH_REMOTE_DIR=/var/www/<name>
+    PORTWATCH_SSH_KEY=path/to/key         # optional: use only this key
+    PORTWATCH_SSH=path/to/ssh.exe         # optional: another ssh program
 """
 from __future__ import annotations
 
@@ -64,6 +66,10 @@ echo "live: {release}"
 
 def _ssh() -> str:
     """Prefer Windows OpenSSH over Cygwin/Git ssh on PATH, which ignore %USERPROFILE%\\.ssh\\config."""
+    if own := os.environ.get("PORTWATCH_SSH", "").strip():
+        if Path(own).name.lower() not in ("ssh", "ssh.exe"):
+            raise SystemExit("PORTWATCH_SSH must be an ssh program")
+        return own
     if os.name == "nt":
         win = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "OpenSSH" / "ssh.exe"
         if win.exists():
@@ -71,12 +77,19 @@ def _ssh() -> str:
     return "ssh"
 
 
+def _key() -> list[str]:
+    key = os.environ.get("PORTWATCH_SSH_KEY", "").strip()
+    if key and not Path(key).is_file():
+        raise SystemExit("PORTWATCH_SSH_KEY: file not found")
+    return ["-i", key, "-o", "IdentitiesOnly=yes"] if key else []
+
+
 def upload(site_dir: Path) -> str:
     host, remote = settings()
     if not (site_dir / "index.html").exists() or not (site_dir / "data" / "projects.json").exists():
         raise SystemExit(f"{site_dir} is not a built site (run: python -m portwatch build)")
     release = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    cmd = [_ssh(), "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", host, remote_script(remote, release)]
+    cmd = [_ssh(), *_key(), "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", host, remote_script(remote, release)]
     p = subprocess.run(cmd, input=pack(site_dir), capture_output=True, timeout=300)
     if p.returncode != 0:
         raise SystemExit(f"upload failed ({p.returncode}): {p.stderr.decode('utf-8', 'replace')[-500:]}")

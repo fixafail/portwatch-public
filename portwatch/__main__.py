@@ -3,7 +3,7 @@
   crawl [--repo owner/name] [--no-api]   fetch git history, README, releases, issues
   status                                 show stored repos and fidelity scores
   lineage                                parent/child relation for repos with an upstream
-  evaluate [--repo owner/name] [--force] checklist + two separate AI audits + score
+  evaluate [--force]                     checklist + two separate AI audits + comparison + score
   export                                 write data/out/projects.json for the website
   build                                  export + assemble the static site in data/site
   upload                                 upload data/site to the server (atomic, via SSH)
@@ -120,7 +120,7 @@ def _make_role(cfg, role: str):
 
 
 def cmd_evaluate(args) -> int:
-    from . import evaluate, gitrepo, history
+    from . import equal, evaluate, gitrepo, history
     from .parallel import AIPool, Claims
     cfg = load()
     primary = _make_role(cfg, "primary")
@@ -134,61 +134,100 @@ def cmd_evaluate(args) -> int:
     finally:
         con.close()
 
-    def work(con, r):
+    audits, run_ids = {}, {}
+
+    def failed_run(con, rep, slug, e):  # the other builds go on
+        con.rollback()
+        rep.notes.append(f"error: {type(e).__name__}: {e}")
+        con.execute("UPDATE runs SET finished_at=?, ok=0, note=? WHERE id=?",
+                    (evaluate.now(), "; ".join(rep.notes), run_ids[slug]))
+        con.commit()
+        return False, "\n".join([f"{slug}: NOT FINISHED, the last complete audit stays online; stored answers are "
+                                 "reused next time"] + [f"    {n}" for n in rep.notes])
+
+    def audit(con, r):
         repo = con.execute("SELECT * FROM repos WHERE slug=?", (r.slug,)).fetchone()
         if repo is not None and repo["gone_since"]:
             return True, f"{r.slug}: unavailable ({repo['gone_kind']}) since {repo['gone_since']}, last score kept"
         if repo is None or not repo["head_sha"]:
             return True, f"{r.slug}: not crawled yet, run crawl first"
         rep = evaluate.EvalReport(r.slug)
-        run_id = con.execute("INSERT INTO runs(started_at, kind, repo_id, ai) VALUES (?,?,?,?)",
+        run_ids[r.slug] = con.execute("INSERT INTO runs(started_at, kind, repo_id, ai) VALUES (?,?,?,?)",
                              (evaluate.now(), "evaluate", repo["id"], primary.name)).lastrowid
         con.commit()  # release write lock while git/AI work runs
-        ok = 0
         try:
             mirror = gitrepo.mirror_path(cfg.data_dir / "repos", r.slug)
-            evaluate.scan_deviations(
-                con, repo, mirror, primary, rep, reviewer, upstream=r.upstream, triage_adapter=triage,
-                pool=pool, claims=claims, operator_build=r.operator_build, precise_reference=reference,
-                not_shipped=r.not_shipped, checker=checker,
-            )
-            evaluate.evaluate_report(con, repo, primary, rep, force=args.force, pool=pool)
-            rev_n = history.find_reverts(con, repo["id"], evaluate.now())
-            con.commit()
+            audits[r.slug] = evaluate.audit_build(
+                con, repo, mirror, primary, rep, reviewer, pool, claims, triage_adapter=triage,
+                precise_reference=reference, not_shipped=r.not_shipped, checker=checker)
+        except Exception as e:
+            return failed_run(con, rep, r.slug, e)
+        return True, f"{r.slug}: audited, {sum(f['state'] == 'active' for f in audits[r.slug].found.values())} counted sites"
+
+    def compare(con, _):
+        n = equal.run(con, audits.values(), (primary, reviewer), checker, pool, claims)
+        return True, f"equal treatment: {n} lines compared that count in another build"
+
+    def settle(con, r):
+        a = audits[r.slug]
+        try:
+            evaluate.settle(con, a, (primary, reviewer), pool, claims, operator_build=r.operator_build)
+        except Exception as e:
+            del audits[r.slug]
+            return failed_run(con, a.report, r.slug, e)
+        return True, f"{r.slug}: settled, {a.report.in_menu} of the counted sites have a menu entry"
+
+    def store(con, r):
+        a = audits[r.slug]
+        rep = a.report
+        try:
+            evaluate.store(con, a, r.upstream)
+            evaluate.evaluate_report(con, a.repo, primary, rep, force=args.force, pool=pool)
+            rev_n = history.find_reverts(con, a.repo["id"], evaluate.now())
             if rev_n:
                 rep.notes.append(f"history: {rev_n} new revert(s) within {history.REVERT_DAYS}d")
-            ok = 1
-        except Exception as e:  # reported below; the other builds go on
-            con.rollback()
-            rep.notes.append(f"error: {type(e).__name__}: {e}")
-        finally:
-            con.execute("UPDATE runs SET finished_at=?, ok=?, note=? WHERE id=?",
-                        (evaluate.now(), ok, "; ".join(rep.notes), run_id))
+            con.execute("UPDATE runs SET finished_at=?, ok=1, note=? WHERE id=?",
+                        (evaluate.now(), "; ".join(rep.notes), run_ids[r.slug]))
             con.commit()
+        except Exception as e:
+            return failed_run(con, rep, r.slug, e)
         head = (f"{r.slug}: fidelity {rep.fidelity_score} ({rep.grade}), menu bias {rep.menu_bias}/30, "
                 f"{rep.active_deviations} deviations at {rep.confirmed_sites} code sites "
                 f"(+{rep.findings_new} new, {rep.findings_fixed} fixed), {rep.held_back} held back, "
-                f"{rep.unresolved} unresolved. Candidates {rep.candidates} (detectors {rep.forensic_signals}), "
+                f"{rep.unresolved} unresolved. Candidates {rep.candidates} (detectors {rep.forensic_signals}, switches {rep.switches}), "
                 f"asked now: triage {rep.triaged}, reviews {rep.reviewed}, second looks {rep.second_looks}; "
+                f"{rep.no_effect_shown} without a shown effect; compared {rep.compared}, {rep.equal_added} added; {rep.in_menu} in a menu; "
                 f"third check refuted {rep.refuted} of {rep.checked}; quotes rejected {rep.quotes_rejected}, "
-                f"report {rep.report_eval}") if ok else (
-                f"{r.slug}: NOT FINISHED, the last complete audit stays online; stored answers are reused next time")
-        return bool(ok), "\n".join([head] + [f"    {n}" for n in rep.notes])
+                f"report {rep.report_eval}")
+        return True, "\n".join([head] + [f"    {n}" for n in rep.notes])
 
-    repos = [r for r in cfg.repos if r.status == "active" and (not args.repo or r.slug == args.repo)]
+    repos = [r for r in cfg.repos if r.status == "active"]
     with AIPool(cfg.parallel) as pool:
-        failed = _each_build(cfg, repos, work)
+        failed = _each_build(cfg, repos, audit)
+        done = [r for r in repos if r.slug in audits]
+        if len(done) > 1 and _each_build(cfg, done[:1], compare):
+            return 1    # nothing is stored: a comparison that did not finish would treat builds unequally
+        failed += _each_build(cfg, done, settle)
+        done = [r for r in done if r.slug in audits]
+        print(f"equal grouping: {equal.regroup(audits.values())} shortcuts less, because another build has them as one")
+        failed += _each_build(cfg, done, store)
     for role, a in (("triage", triage), ("first audit", primary), ("second audit", reviewer), ("third check", checker)):
         if a and a.finished:
             print(f"AI use, {role}: {a.usage()}")
     return 1 if failed else 0
 
 
+def _export_data(con, cfg) -> dict:
+    from . import evolution, export
+    # DEC-052: the code comparison is added after ranks and scores are final, it cannot change them
+    return {**export.build(con, cfg), "evolution": evolution.measure(con, cfg)}
+
+
 def cmd_export(args) -> int:
     from . import export
     cfg = load()
     con = db.connect(cfg.data_dir / "portwatch.db")
-    data = export.build(con, cfg)
+    data = _export_data(con, cfg)
     path = export.write(data, cfg.data_dir / "out")
     print(f"{path}: {len(data['projects'])} projects")
     for p in data["projects"]:
@@ -203,7 +242,7 @@ def cmd_build(args) -> int:
     from . import export, site
     cfg = load()
     con = db.connect(cfg.data_dir / "portwatch.db")
-    data = export.build(con, cfg)
+    data = _export_data(con, cfg)
     out = export.write(data, cfg.data_dir / "out")
     path = site.build(out, cfg.data_dir / "site")
     print(f"site built: {path} ({len(data['projects'])} projects)")
@@ -221,7 +260,10 @@ def cmd_upload(args) -> int:
 
 def cmd_review(args) -> int:
     from . import release
-    print(release.review(load().data_dir))
+    cfg = load()
+    path = cfg.data_dir / "portwatch.db"
+    con = db.connect(path) if path.exists() else None
+    print(release.review(cfg.data_dir, con))
     return 0
 
 
@@ -237,7 +279,7 @@ def cmd_run(args) -> int:
     stamp = lambda: datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     steps = [
         ("crawl", lambda: cmd_crawl(argparse.Namespace(repo=None, no_api=False))),
-        ("evaluate", lambda: cmd_evaluate(argparse.Namespace(repo=None, force=False))),
+        ("evaluate", lambda: cmd_evaluate(argparse.Namespace(force=False))),
         ("build", lambda: cmd_build(args)),
     ]
     rc = 0
@@ -262,8 +304,7 @@ def main(argv=None) -> int:
     c.set_defaults(fn=cmd_crawl)
     sub.add_parser("status").set_defaults(fn=cmd_status)
     sub.add_parser("lineage").set_defaults(fn=cmd_lineage)
-    e = sub.add_parser("evaluate")
-    e.add_argument("--repo")
+    e = sub.add_parser("evaluate")   # always all builds: they are compared with each other (DEC-055)
     e.add_argument("--force", action="store_true")
     e.set_defaults(fn=cmd_evaluate)
     sub.add_parser("export").set_defaults(fn=cmd_export)

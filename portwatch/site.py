@@ -6,10 +6,12 @@ can link directly into exact definitions without ever drifting out of sync.
 """
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import re
 import shutil
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from .config import ROOT
@@ -28,8 +30,8 @@ def _inline(text: str) -> str:
     t = html.escape(text, quote=False)
     t = re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
     t = re.sub(r"\[([^\]]+)\]\((#[a-z0-9-]+)\)", r'<a href="\2">\1</a>', t)  # links within the page
-    t = re.sub(r"\[([^\]]+)\]\(((?:methodology|how-it-works|index)\.html(?:#[a-z0-9-]+)?)\)", r'<a href="\2">\1</a>', t)
-    t = re.sub(r"\[([^\]]+)\]\((https://github\.com/[\w./-]+)\)",
+    t = re.sub(r"\[([^\]]+)\]\(((?:methodology|how-it-works|code-evolution|index)\.html(?:#[a-z0-9-]+)?)\)", r'<a href="\2">\1</a>', t)
+    t = re.sub(r"\[([^\]]+)\]\((https://[\w.-]+/[\w./-]+)\)",
                r'<a href="\2" target="_blank" rel="noopener noreferrer">\1</a>', t)
     t = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", t)
     t = re.sub(r"(?<![\w*])\*([^*\n]+)\*(?![\w*])", r"<i>\1</i>", t)
@@ -79,9 +81,9 @@ def md_to_html(md: str) -> str:
                 i += 1
             i -= 1
             head, body = rows[0], rows[1:]
-            out.append("<table><thead><tr>" + "".join(f"<th>{_inline(c)}</th>" for c in head) + "</tr></thead><tbody>"
+            out.append('<div class="matrix-wrap"><table><thead><tr>' + "".join(f"<th>{_inline(c)}</th>" for c in head) + "</tr></thead><tbody>"
                        + "".join("<tr>" + "".join(f"<td>{_inline(c)}</td>" for c in r) + "</tr>" for r in body)
-                       + "</tbody></table>")
+                       + "</tbody></table></div>")
         elif re.match(r"^\s*\d+\.\s+", line):
             flush()
             items = []
@@ -119,6 +121,8 @@ DOC_PAGES = (  # source in docs/, page, menu key, title, description
      "the checklist, two separate audits, conflict of interest, and limits."),
     ("HOW_IT_WORKS.md", "how-it-works.html", "how", "How It Works",
      "Every step of a Portwatch audit, who runs the project, and how to check a result with the public source code."),
+    ("EVOLUTION.md", "code-evolution.html", "evolution", "Code Evolution",
+     "How much code the listed GTA VI PC builds share and how much each has of its own. No influence on the score."),
 )
 
 
@@ -129,6 +133,46 @@ def with_source(md: str, source: str | None) -> str:
     return re.sub(r"\[([^\]]+)\]\(SOURCE_URL[^)]*\)", r"\1", md)
 
 
+def _table(head: list[str], rows: list[list[str]]) -> str:
+    return "\n".join("| " + " | ".join(r) + " |" for r in [head, ["---"] * len(head), *rows])
+
+
+def with_evolution(md: str, evo: dict | None) -> str:
+    """Fills the measured tables into docs/EVOLUTION.md. Without data the sections stay, the tables do not."""
+    tables = dict.fromkeys(("BUILDS", "AREAS", "MATRIX", "COMMITS", "PEOPLE", "PERIOD"), "")
+    tables["STATE"] = "There is no measurement yet. It needs at least two audited builds."
+    if evo:
+        rows = sorted(evo["builds"], key=lambda r: r["slug"].split("/", 1)[1].lower())
+        name = {r["slug"]: r["slug"].split("/", 1)[1] for r in rows}
+        pct = lambda part, whole: f"{100 * part / whole:.0f} %"
+        tables["STATE"] = (f"Compared: {len(rows)} builds. {evo['in_every_build']:,} different code lines are in "
+                           "every one of them.")
+        lines = []
+        for r in rows:
+            n, near = r["lines"], evo["shared"][r["slug"]]
+            best = min(near, key=lambda s: (-near[s], s))
+            lines.append([f"**{name[r['slug']]}**", f"{n:,}", pct(r["in_every_build"], n),
+                          pct(n - r["in_every_build"] - r["only_here"], n), pct(r["only_here"], n),
+                          f"{name[best]} ({pct(near[best], n)})"])
+        tables["BUILDS"] = _table(["Build", "Compared lines", "In every build", "In some builds", "Only here",
+                                   "Closest build"], lines)
+        tables["AREAS"] = _table(["Build", *(a["area"] for a in rows[0]["areas"])],
+                                 [[f"**{name[r['slug']]}**", *(f"{a['only_here']:,}" for a in r["areas"])] for r in rows])
+        tables["MATRIX"] = _table(["", *(name[r["slug"]] for r in rows)], [
+            [f"**{name[r['slug']]}**", *("-" if c is r else pct(evo["shared"][r["slug"]][c["slug"]], r["lines"]) for c in rows)]
+            for r in rows])
+        tables["COMMITS"] = _table(["Build", "Commit"], [
+            [r["slug"], f"[{r['sha'][:12]}]({r['url']})"] for r in rows])
+        until = datetime.fromisoformat(evo["people"]["until"])
+        tables["PERIOD"] = (f"Period: {until - timedelta(days=evo['people']['days']):%Y-%m-%d %H:%M} to "
+                            f"{until:%Y-%m-%d %H:%M} UTC, the same for every build.")
+        tables["PEOPLE"] = _table(["Build", "Names", f"With {evo['people']['regular_from']} or more commits", "Commits",
+                                   "Who contributes"], [
+            [f"**{name[r['slug']]}**", str(r["people"]["names"]), str(r["people"]["regular"]), f"{r['people']['commits']:,}",
+             f"[List at the source]({r['people_url']})"] for r in rows])
+    return re.sub(r"\{\{([A-Z]+)\}\}", lambda m: tables[m.group(1)], md)
+
+
 def build(out_json: Path, site_dir: Path) -> Path:
     # empty the folder instead of deleting it: a preview server may have it open (Windows)
     site_dir.mkdir(parents=True, exist_ok=True)
@@ -137,11 +181,23 @@ def build(out_json: Path, site_dir: Path) -> Path:
     shutil.copytree(WEB, site_dir, dirs_exist_ok=True)
     (site_dir / "data").mkdir(exist_ok=True)
     shutil.copy2(out_json, site_dir / "data" / "projects.json")
-    source = (json.loads(out_json.read_text(encoding="utf-8")).get("site") or {}).get("source")
+    data = json.loads(out_json.read_text(encoding="utf-8"))
+    source = (data.get("site") or {}).get("source")
     tpl = (WEB / "doc.template.html").read_text(encoding="utf-8")
     for md, page, key, title, description in DOC_PAGES:
-        body = md_to_html(with_source((ROOT / "docs" / md).read_text(encoding="utf-8"), source))
+        text = with_source((ROOT / "docs" / md).read_text(encoding="utf-8"), source)
+        body = md_to_html(with_evolution(text, data.get("evolution")) if key == "evolution" else text)
         text = tpl.replace("<!--TITLE-->", html.escape(title)).replace("<!--DESCRIPTION-->", html.escape(description))
         (site_dir / page).write_text(text.replace("<!--PAGE-->", key).replace("<!--CONTENT-->", body), encoding="utf-8")
     (site_dir / "doc.template.html").unlink()
+    _version_assets(site_dir)
     return site_dir
+
+
+def _version_assets(site_dir: Path) -> None:
+    """A changed script or stylesheet gets a new address: browsers and the CDN keep the old one for hours."""
+    for page in site_dir.glob("*.html"):
+        text = page.read_text(encoding="utf-8")
+        page.write_text(re.sub(
+            r'(?<=")assets/[\w.-]+(?=")',
+            lambda m: f"{m[0]}?v={hashlib.sha256((site_dir / m[0]).read_bytes()).hexdigest()[:10]}", text), encoding="utf-8")

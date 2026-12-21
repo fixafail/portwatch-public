@@ -33,14 +33,8 @@ const PW = {
 
   safeUrl(u) {
     if (typeof u !== "string") return null;
-    if (
-      u.startsWith("#")
-      || u.startsWith("project.html?")
-      || u.startsWith("index.html?")
-      || u.startsWith("methodology.html#")
-      || u === "index.html"
-      || u === "methodology.html"
-    ) return u;
+    // a page of this site: a plain file name, so no scheme, host or path can get in
+    if (u.startsWith("#") || /^[a-z-]+\.html(?:[?#].*)?$/.test(u)) return u;
     try {
       const url = new URL(u);
       return url.protocol === "https:" ? url.href : null;
@@ -131,7 +125,7 @@ const PW = {
 
   header(active) {
     const d = PW.data || {};
-    const discord = d.site && d.site.discord;
+    const contact = d.site && d.site.contact;
     return PW.h("header", { class: "top" }, PW.h("div", { class: "wrap" },
       PW.h("a", { class: "brand", href: "index.html" },
         PW.h("span", {}, "PORT", PW.h("b", {}, "WATCH")),
@@ -140,7 +134,8 @@ const PW = {
         PW.h("a", { href: "index.html", class: active === "ranking" ? "on" : "" }, "Fidelity Index"),
         PW.h("a", { href: "methodology.html", class: active === "method" ? "on" : "" }, "Glossary & Rules"),
         PW.h("a", { href: "how-it-works.html", class: active === "how" ? "on" : "" }, "How it works"),
-        discord ? PW.h("a", { href: discord, class: "cta", target: "_blank", rel: "noopener noreferrer" }, "Submit a build / dispute a finding") : null)));
+        PW.h("a", { href: "code-evolution.html", class: active === "evolution" ? "on" : "" }, "Code evolution"),
+        contact ? PW.h("a", { href: contact, class: "cta", target: "_blank", rel: "noopener noreferrer" }, "Submit a build / dispute a finding") : null)));
   },
 
   footer() {

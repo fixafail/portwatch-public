@@ -1,6 +1,7 @@
 """Proof tests for Portwatch v2 export, static wiki site, XSS/CSP guards, and human writing rules."""
 import json
 import re
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -75,7 +76,7 @@ class TestExportV2(EvalFixture):
     def config(self, repos=None, **kw):
         repos = repos or [RepoCfg(slug="test/origin", **kw)]
         return Config(data_dir=Path(self.tmp.name), repos=repos, ai=AiCfg(),
-                      site={"discord": "https://dc.fixafail.dev/"})
+                      site={"contact": "https://fluxer.fixafail.dev/"})
 
     def add_build(self, slug, score=None, bias=0.0, head=None):
         folder = Path(self.tmp.name) / slug.split("/")[1]
@@ -101,7 +102,7 @@ class TestExportV2(EvalFixture):
         f = p["findings"][0]
         self.assertTrue(f["url"].startswith("https://git.gtahub.st/test/origin/src/commit/" + p["audited_sha"]))
         self.assertTrue(f["introduced_url"].startswith("https://git.gtahub.st/test/origin/commit/"))
-        self.assertEqual(data["site"]["discord"], "https://dc.fixafail.dev/")
+        self.assertEqual(data["site"]["contact"], "https://fluxer.fixafail.dev/")
         self.assertIn("1 shortcut in P1", p["summary"])
 
     def test_dec042_left_out_folders_are_published_with_the_reason(self):
@@ -126,6 +127,14 @@ class TestExportV2(EvalFixture):
         p = export.build(self.con, self.config())["projects"][0]
         self.assertEqual((p["audit_status"], p["audited_sha"], p["fidelity_score"]), ("outdated", audited, 86.0))
         self.assertIn(audited, p["findings"][0]["url"])
+
+    def test_dec058_repeated_audit_of_the_same_commit_is_no_trend(self):
+        self.run_eval()
+        row = self.con.execute("SELECT repo_id, head_sha FROM scores").fetchone()
+        self.con.execute("INSERT INTO scores(repo_id, at, fidelity_score, grade, menu_bias, head_sha) VALUES (?,?,40.0,'F',0,?)",
+                         (row["repo_id"], "2020-01-01T00:00:00+00:00", row["head_sha"]))
+        p = export.build(self.con, self.config())["projects"][0]
+        self.assertEqual((p["delta_7d"], len(p["history"]), p["fidelity_score"]), (None, 1, 86.0))
 
     def test_dec041_equal_scores_share_a_rank_and_operator_is_last_among_equals(self):
         self.run_eval()                                    # 86.0
@@ -185,6 +194,47 @@ class TestExportV2(EvalFixture):
         json.loads((built / "data" / "projects.json").read_text(encoding="utf-8"))
 
 
+class TestQuoteLines(unittest.TestCase):
+    CODE = ["fn a() {", "    store(1);", "}", "fn b() {", "    if x", "        && y {", "    store(1);", "}"]
+
+    def test_the_closest_line_with_the_quoted_code_is_linked(self):
+        self.assertEqual(export._quote_line(self.CODE, "store(1);", 1), 2)
+        self.assertEqual(export._quote_line(self.CODE, "store(1);", 8), 7)
+        self.assertEqual(export._quote_line(self.CODE, "if x && y {", 1), 5)
+        self.assertEqual(export._quote_line(self.CODE, "if x\n        && y {", 1), 5)
+        self.assertIsNone(export._quote_line(self.CODE, "store(2);", 1))
+        self.assertIsNone(export._quote_line(self.CODE, " ", 1))
+
+
+class TestPagesAndAssets(unittest.TestCase):
+    APP = (site.ROOT / "web" / "assets" / "app.js").read_text(encoding="utf-8")
+
+    def test_every_page_of_the_site_passes_the_link_filter(self):
+        rule = re.search(r"\|\| /(.+)/\.test\(u\)", self.APP)[1]
+        pages = set(re.findall(r'href: "([a-z-]+\.html[^"]*)"', self.APP)) | {d[1] for d in site.DOC_PAGES}
+        self.assertLessEqual({"how-it-works.html", "code-evolution.html"}, pages)
+        for page in pages | {"project.html?p=a/b", "methodology.html#p1"}:
+            self.assertRegex(page, rule)
+        for bad in ("javascript:alert(1)", "//evil.example/a.html", "http://evil.example/a.html", "../a.html"):
+            self.assertNotRegex(bad, rule)
+
+    def test_a_changed_asset_gets_a_new_address(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "assets").mkdir()
+            page = '<link href="assets/a.css"><script src="assets/b.js"></script>'
+            seen = []
+            for css in ("x", "y"):
+                (root / "assets" / "a.css").write_text(css)
+                (root / "assets" / "b.js").write_text("same")
+                (root / "index.html").write_text(page)
+                site._version_assets(root)
+                seen.append(re.findall(r'assets/[\w.]+\?v=[0-9a-f]{10}', (root / "index.html").read_text()))
+            self.assertEqual([len(s) for s in seen], [2, 2])
+            self.assertNotEqual(seen[0][0], seen[1][0])
+            self.assertEqual(seen[0][1], seen[1][1])
+
+
 class TestNoUnsafeDom(unittest.TestCase):
     """XSS guard: repository text must never be inserted as HTML by site scripts."""
 
@@ -208,7 +258,8 @@ class TestHumanWritingGuards(unittest.TestCase):
         targets = (
             list((site.WEB).glob("*.html"))
             + list((site.WEB / "assets").glob("*.js"))
-            + [site.ROOT / "docs" / "METHODOLOGY.md", site.ROOT / "docs" / "HOW_IT_WORKS.md", site.ROOT / "README.md"]
+            + [site.ROOT / "docs" / "METHODOLOGY.md", site.ROOT / "docs" / "HOW_IT_WORKS.md",
+               site.ROOT / "docs" / "EVOLUTION.md", site.ROOT / "README.md"]
         )
         for path in targets:
             text = path.read_text(encoding="utf-8")

@@ -297,6 +297,7 @@
       ["Active Engine Deviations", fmtDev(a), fmtDev(b)],
       ["Hall of Fixes (removed)", String((a.counts && a.counts.fixed) || 0), String((b.counts && b.counts.fixed) || 0)],
       ["Limited Top Quality Levels (0 penalty)", String((a.counts && a.counts.upper_limit) || 0), String((b.counts && b.counts.upper_limit) || 0)],
+      ["Effect Not Shown (0 penalty)", String((a.counts && a.counts.possible) || 0), String((b.counts && b.counts.possible) || 0)],
       ["Menu-switchable Defaults (0 penalty)", String((a.counts && a.counts.menu_switch) || 0), String((b.counts && b.counts.menu_switch) || 0)],
       ["Not Counted (audits disagree / unsettled)", `${a.counts.held_back} / ${a.counts.unresolved}`, `${b.counts.held_back} / ${b.counts.unresolved}`],
       ["Opt-in Player Controls (0 penalty)", String((a.counts && a.counts.opt_in) || 0), String((b.counts && b.counts.opt_in) || 0)],

@@ -22,7 +22,7 @@ data_dir = "data"
 [site]
 domain = "portwatch.fixafail.dev"
 source = "https://github.com/fixafail/portwatch-public"   # public copy of this code, linked on the site
-discord = "https://dc.fixafail.dev/"   # "Submit a build / dispute a finding"
+contact = "https://fluxer.fixafail.dev/"   # "Submit a build / dispute a finding"
 
 [ai]
 # claude | codex | antigravity  (tools are always disabled, DEC-011)
@@ -92,3 +92,6 @@ operator_build = true
 
 [[repo]]
 slug = "sh4rron/vcrr"
+
+[[repo]]
+slug = "DKSus17/Suspect"

@@ -12,7 +12,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import forensics, lineage, overrides
+from . import forensics, gitrepo, lineage, overrides
 from .config import Config
 from .evaluate import finding_to_deviation, source_url
 from .score import (BIAS_FACTORS, BIAS_MAP, CATEGORIES, CATEGORY_MAP, MAX_MENU_BIAS, FidelityResult,
@@ -59,6 +59,12 @@ def _scores(con, repo_id):
            FROM scores WHERE repo_id=? ORDER BY at""",
         (repo_id,),
     ).fetchall()
+
+
+def _per_commit(rows) -> list:
+    """The last audit of each commit in a row. A repeated audit of the same code replaces the earlier one:
+    a different score then comes from the audit and says nothing about the build (DEC-058)."""
+    return [r for r, later in zip(rows, [*rows[1:], None]) if later is None or later["head_sha"] != r["head_sha"]]
 
 
 def _delta_7d(rows, now: datetime) -> float | None:
@@ -150,11 +156,44 @@ def _serialize_finding(cfg_repo, row) -> dict:
         "second_reason": row["second_reason"],
         # always a commit that was audited and contains the line, also for fixed findings
         "url": cfg_repo.blob_url(row["seen_sha"], row["path"], row["line"]),
+        "quote_line": None,   # set by _link_quotes when the quote is not in the checked line
+        "quote_url": None,
         "introduced_in": row["introduced_sha"],
         "introduced_url": cfg_repo.commit_url(row["introduced_sha"]),
         "removed_in": row["removed_sha"],
         "removed_url": cfg_repo.commit_url(row["removed_sha"]),
     }
+
+
+def _quote_line(lines: list[str], quote: str, near: int) -> int | None:
+    """Line where the quoted code starts, the closest one to the checked line. Spacing may differ."""
+    want = " ".join(quote.split())
+    if not want:
+        return None
+    flat = [" ".join(t.split()) for t in lines]
+    hits = []
+    for i, first in enumerate(flat):
+        if want in first:
+            hits.append(i + 1)
+        elif first and (want.startswith(first) or want.split(" ", 1)[0] in first):
+            rest = " ".join(t for t in flat[i:i + 12] if t)
+            if 0 <= rest.find(want) < len(first):
+                hits.append(i + 1)
+    return min(hits, key=lambda n: (abs(n - near), n), default=None)
+
+
+def _link_quotes(cfg_repo, mirror: Path, rows, items: list[dict]) -> None:
+    """The checked line and the quoted code can be some lines apart: link the quote as well (DEC-059)."""
+    if not mirror.is_dir():
+        return
+    texts: dict[str, dict] = {}
+    for sha in {r["seen_sha"] for r in rows}:
+        files = sorted({r["path"] for r in rows if r["seen_sha"] == sha})
+        texts[sha] = {p: t.split("\n") for p, t in gitrepo.read_files(mirror, sha, files).items()}
+    for row, item in zip(rows, items):
+        n = _quote_line(texts[row["seen_sha"]].get(row["path"], []), row["quote"] or "", row["line"])
+        if n and n != row["line"]:
+            item["quote_line"], item["quote_url"] = n, cfg_repo.blob_url(row["seen_sha"], row["path"], n)
 
 
 def _shortcuts(items: list[dict]) -> list[dict]:
@@ -181,13 +220,15 @@ def _summary(res: FidelityResult, unresolved: int) -> str:
     text += " Stock defaults below Series X: " + ", ".join(bias) + "." if bias else " No stock default below Series X was confirmed."
     if res.fixed_deviations:
         text += f" {n(res.fixed_deviations, 'earlier deviation')} removed since the first audit."
+    if res.possible:
+        text += f" {n(res.possible, 'further shortcut')} confirmed in the code, but without proof of an effect in the game (0 points)."
     if res.held_back or unresolved:
         text += (f" Not counted: {n(res.held_back, 'finding')} the checks disagree on"
                  f" and {n(unresolved, 'line')} neither audit could settle.")
     return text
 
 
-def project(con, cfg_repo, repo, corrections, now: datetime) -> dict:
+def project(con, cfg_repo, repo, corrections, now: datetime, mirrors: Path) -> dict:
     rid = repo["id"]
     result, _ = _latest_eval(con, rid)
     rows = con.execute(
@@ -195,10 +236,11 @@ def project(con, cfg_repo, repo, corrections, now: datetime) -> dict:
         (rid,)).fetchall()
     computed = compute_fidelity([finding_to_deviation(r) for r in rows])
     items = [_serialize_finding(cfg_repo, r) for r in rows]
+    _link_quotes(cfg_repo, gitrepo.mirror_path(mirrors, repo["slug"]), rows, items)
     by_state = lambda state, pillar=None: [f for f in items if f["state"] == state and pillar in (None, f["pillar"])]
     menu_bias_findings = by_state("active", "menu_bias")
 
-    score_rows = _scores(con, rid)
+    score_rows = _per_commit(_scores(con, rid))
     audit = score_rows[-1] if score_rows else None
     audit_status = "pending" if audit is None else "current" if audit["head_sha"] == repo["head_sha"] else "outdated"
 
@@ -265,6 +307,7 @@ def project(con, cfg_repo, repo, corrections, now: datetime) -> dict:
             "opt_in": computed.opt_in_controls,
             "menu_switch": computed.menu_switches,
             "upper_limit": computed.upper_limits,
+            "possible": computed.possible,
             "held_back": computed.held_back,
             "unresolved": audit["unresolved"] if audit else 0,
             "menu_bias_items": len(menu_bias_findings),
@@ -293,6 +336,7 @@ def project(con, cfg_repo, repo, corrections, now: datetime) -> dict:
         "opt_in_controls": _shortcuts(by_state("opt_in")),
         "menu_switches": _shortcuts(by_state("menu_switch")),
         "upper_limits": _shortcuts(by_state("upper_limit")),
+        "possible_findings": _shortcuts(by_state("possible")),
         "held_back_findings": by_state("held_back"),
         "hall_of_fixes": _shortcuts(by_state("fixed")),
         "fair_play": fair_play,
@@ -361,7 +405,7 @@ def build(con: sqlite3.Connection, cfg: Config, now: datetime | None = None) -> 
     for repo in con.execute("SELECT * FROM repos WHERE status='active' ORDER BY slug"):
         # ANF-50, DEC-039: unavailable builds stay in the database but are not listed
         if repo["slug"] in by_slug and repo["head_sha"] and not repo["gone_since"]:
-            projects.append(project(con, by_slug[repo["slug"]], repo, corrections, now))
+            projects.append(project(con, by_slug[repo["slug"]], repo, corrections, now, cfg.data_dir / "repos"))
 
     # ANF-15: near-copies (< 10 own commits) without higher Fidelity than their parent nest under it
     scores_by_slug = {p["slug"]: (p["fidelity_score"] if p["fidelity_score"] is not None else -1.0)
@@ -382,7 +426,7 @@ def build(con: sqlite3.Connection, cfg: Config, now: datetime | None = None) -> 
     return {
         "schema_version": 3,
         "generated_at": now.isoformat(timespec="seconds"),
-        "site": {"discord": site.get("discord"), "domain": site.get("domain"),
+        "site": {"contact": site.get("contact"), "domain": site.get("domain"),
                  "source": site.get("source") or None},
         "categories": [
             {"id": cid, "label": label, "budget": budget, "base": base, "step": step, "anchor": anchor}

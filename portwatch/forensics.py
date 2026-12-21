@@ -34,6 +34,7 @@ CHECKS: dict[str, str] = {
     "title_watchdog": "The game's own watchdog",
     "host_float": "Host float shortcuts instead of console float rules",
     "fast_fp": "Relaxed (fast) shader math flags",
+    "multiply_rules": "Simplified console multiply rules",
     "precise_removed_by_tool": "Tools that remove `precise` from shaders",
     "replacement_precise": "`precise` in replacement shaders compared with the same files in other builds",
     "shader_loop_discard": "Replacement shaders with a loop cap and discard",
@@ -55,7 +56,7 @@ _SETTINGS_PATH = re.compile(r"launcher|settings|config|preset|default|first_?(?:
                             r"(?:^|[/_-])(?:env|cli|main|args|profiles?)\b", re.I)
 _UPSCALE_PATH = re.compile(_SETTINGS_PATH.pattern + r"|dlss|fsr|upscal|scale|rcas|nis", re.I)
 
-# (check, path filter, pattern, report every match instead of the most telling one per file)
+# (check, path filter, pattern, report every match instead of the most telling one per name and file)
 _LINE_RULES: list[tuple[str, re.Pattern | None, re.Pattern, bool]] = [
     ("draws_while_compiling", None,
      re.compile(r"(?:COMPILE_ASYNC|PIPELINE_(?:WAIT|DROP|SKIP)_MS|ASYNC_GRACE)\b|"
@@ -70,6 +71,8 @@ _LINE_RULES: list[tuple[str, re.Pattern | None, re.Pattern, bool]] = [
     ("fast_fp", None,
      re.compile(r"(?:FAST_FP|FAST_MUL_LEGACY|CLASS_CONE_MUL|LLVM_FAST_MATH)(?![A-Z])|FastFpMode|"
                 r"fast_fp_mode|\benable_fast_math\b|(?:fast_math_flags|fmf)\s*=\s*0x1[fF]\b"), False),
+    ("multiply_rules", None,
+     re.compile(r"(?:LEGACY_MUL(?:_ZERO_SIGN)?|FLM3|FLM_FMAD|FMAD_CONTRACT|FMA_SPLIT|STRICT_FP)(?![A-Z])"), False),
     ("precise_removed_by_tool", None,
      re.compile(r"(?:strip|remove|drop)_precise\b|\.replace\(\s*[\"']precise\s+[\"']\s*,\s*[\"'][\"']\s*\)", re.I), False),
     ("shadow_atlas", None,
@@ -113,7 +116,7 @@ _LINE_RULES: list[tuple[str, re.Pattern | None, re.Pattern, bool]] = [
 _GATE = ("compile_async", "pipeline_wait_ms", "pipeline_drop_ms", "pipeline_skip_ms", "async_grace",
          "is_async_geometry", "unbuilt", "parse_wait_budget", "glass", "_skip_", "vendor_shader", "for_vendor",
          "blacklisted_shader", "skip_p", "skip_shaders", "refuse_", "drop_p", "drop_shaders", "title_watchdog",
-         "_float", "fast_", "fastfp", "class_cone_mul", "fmf", "_precise", "\"precise", "'precise", "shadow_atlas",
+         "_float", "legacy_mul", "flm3", "flm_fmad", "fmad_contract", "fma_split", "strict_fp", "fast_", "fastfp", "class_cone_mul", "fmf", "_precise", "\"precise", "'precise", "shadow_atlas",
          "lod_bias", "lodbias", "mip_bias", "fn ", "clamped", "rt_ultra", "soft_shadows", "locked", "forced",
          "lowered", "reset", "nvapi_drs", "nvprofile", "scene_plane", "overlay_plane", "scene plane",
          "spotmeter_", "patch_game_rva", "patch_title_bytes", "poke", "console", "profile", "seriess",
@@ -226,21 +229,27 @@ def scan_file_lines(path: str, content: str) -> list[ForensicSignal]:
     lines = lines_of(content)
     tests = rust_test_lines(path, lines)
     rules = [r for r in _LINE_RULES if r[1] is None or r[1].search(path)]
-    hits: dict[str, list[tuple[int, int, str]]] = {}
+    hits: dict[tuple[str, str], list[tuple[int, int, str]]] = {}
     for idx in numbers:
         line = lines[idx - 1]
         clipped = line.strip()[:MAX_LINE]
         if idx in tests or not clipped or LOG_LINE.search(line) or NO_BEHAVIOUR.search(line):
             continue
         comment = COMMENT_LINE.search(line)
-        for check, _, pattern, _ in rules:
+        for check, _, pattern, every in rules:
             # a comment is accepted only as documentation of the overlay lock
-            if (not comment or check == "overlay_scale") and pattern.search(clipped):
+            if (not comment or check == "overlay_scale") and (m := pattern.search(clipped)):
                 rank = 0 if _DEFAULT.search(clipped) else 1 if _DEFINES.search(clipped) else 2
-                hits.setdefault(check, []).append((rank, idx, clipped))
+                hits.setdefault((check, "" if every else m.group(0).upper()), []).append((rank, idx, clipped))
+    # two mechanisms in one file must not hide each other: one hit for each matched name, where
+    # `HOST_FLOAT` and `host_float_bits` are one name
+    for check, name in sorted(hits):
+        if short := next((n for c, n in hits if c == check and n and n != name and name.startswith(n)), None):
+            hits[check, short] += hits.pop((check, name))
+    every = {check for check, _, _, all_lines in rules if all_lines}
     return [ForensicSignal(path, idx, text, check)
-            for check, _, _, every in rules if check in hits
-            for _, idx, text in (hits[check] if every else [min(hits[check])])]
+            for (check, _), found in sorted(hits.items(), key=lambda h: h[0])
+            for _, idx, text in (found if check in every else [min(found)])]
 
 
 def scan_texts(texts: dict[str, str], reference: dict[str, int] | None = None) -> list[ForensicSignal]:

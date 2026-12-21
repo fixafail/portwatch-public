@@ -1,0 +1,13 @@
+# Operator corrections of audit verdicts (ANF-26). Every active override is displayed publicly on the
+# build's report with its reason and marked as an operator decision. Entries never apply to a build
+# with operator_build = true (DEC-041).
+#
+# Example:
+# [[line]]
+# repo = "owner/name"            # or "*" for every repo
+# path = "src/path/file.rs"
+# match = "unique substring of flagged line"
+# verdict = "not_deviation"      # deviation | menu_bias | not_deviation
+# category = "P2"                # optional: P1..P5 (for deviation) or B1..B5 (for menu_bias)
+# impact_units = 1               # optional: 1..3 scope weight
+# reason = "Clear factual explanation displayed publicly on the report page."

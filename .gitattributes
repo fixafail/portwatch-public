@@ -1,0 +1,7 @@
+*.bat text eol=crlf
+# not part of the public copy (DEC-044): pictures with example scores of real builds
+docs/nachweise/ export-ignore
+# server configuration, internal work log and internal working rules
+deploy/ export-ignore
+docs/REGISTER.md export-ignore
+AGENTS.md export-ignore

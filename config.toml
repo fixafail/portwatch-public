@@ -1,0 +1,94 @@
+# Portwatch v2 — Console Fidelity Tracker Configuration
+# Tracked repositories are curated manually here (GitHub, Forgejo/Gitea like git.gtahub.st,
+# codefloe.com, or GitLab).
+#
+# Per-repo options:
+#   slug      = "owner/name"                    (required, unique id)
+#   url       = "https://git.gtahub.st/o/r"     (optional, for non-GitHub hosts)
+#   host_type = "github" | "gitea" | "gitlab"   (optional, auto-detected from url)
+#   upstream  = "owner/name"                    (optional, tracks own vs. inherited deviations)
+#   gpu       = "amd" | "nvidia" | "both" | "unknown"   (info only, operator value wins)
+#   os        = ["windows", "linux", "macos"]   (info only, operator value wins)
+#   low_end   = false                           (optional info badge)
+#   wip       = false                           (true = Unverified/WIP section below ranking)
+#   not_shipped = ["old/"]                      (folders that the released package does not contain: not
+#                                                audited; needs not_shipped_note with the proof, shown in
+#                                                the report; not allowed with operator_build, DEC-042)
+#   operator_build = false                      (true = own build of the site operator: marked on the
+#                                                site, overrides.toml is ignored for it, DEC-041)
+
+data_dir = "data"
+
+[site]
+domain = "portwatch.fixafail.dev"
+source = "https://github.com/fixafail/portwatch-public"   # public copy of this code, linked on the site
+discord = "https://dc.fixafail.dev/"   # "Submit a build / dispute a finding"
+
+[ai]
+# claude | codex | antigravity  (tools are always disabled, DEC-011)
+triage   = "claude"   # pre-sort (together with the reviewer: a line is dropped only if both drop it)
+primary  = "claude"   # first audit + quoted project statements
+reviewer = "codex"    # second audit: same material, does not see the first one (must differ from primary)
+checker  = "antigravity"   # tries to refute every finding that would cost points, can only clear (DEC-047)
+timeout  = 600
+
+[ai.models]
+triage   = "claude-sonnet-5-5"
+primary  = "claude-opus-5-5"
+reviewer = "gpt-6.3-astra"
+checker  = "gemini-4-hydrogen-high"
+
+[ai.efforts]
+triage   = "low"
+primary  = "high"
+reviewer = "high"
+checker  = "high"
+
+[parallel]                # DEC-038: values 1 to 16
+builds = 4                # builds crawled / evaluated at the same time
+claude = 4                # claude CLI calls at the same time, all builds together
+codex  = 4                # codex CLI calls at the same time, all builds together
+antigravity = 2           # Antigravity CLI calls at the same time, all builds together
+
+# ---- curated builds (operator list, 2026-12-21). gpu/os come from the quote-checked AI report
+# until they are set here. No upstream set, so the site says "origin not determined": only Legend and
+# vcrr share commits, neither is the other's parent, and their common source is not public.
+
+[[repo]]
+slug = "skuza-oss/vodka"
+
+[[repo]]
+slug = "YukiRyuu/ryuki-v1"
+
+[[repo]]
+slug = "gimzzy/GimzzyLarp"
+url = "https://git.gtahub.st/gimzzy/GimzzyLarp"
+# checked 2026-12-21 against GimzzyLarpV5-1.zip (file list and script texts, nothing was run). Check again after V6.
+# The shipped launcher uses crates/larp-core and crates/larp-game directly, so these two stay in the audit.
+not_shipped = ["apps/larp/", "crates/larp-formats/", "crates/larp-gpu/", "crates/larp-hle/", "crates/larp-loader/",
+               "crates/larp-pe/", "crates/larp-pipeline/", "crates/larp-shader/", "crates/larp-simd/",
+               "crates/larp-tracy/", "shaders/replace-vodka/", "v5/packaging/"]
+not_shipped_note = "The repository holds two engine versions. The project publishes v5/ as the source of its V5 engine. Release package V5-1 (2026-12-17) contains the scripts from launcher/ and 86 of the 87 shaders from shaders/replace/, so these folders are audited together with v5/, the launcher apps, and the two crates the launcher uses directly."
+
+[[repo]]
+slug = "808squigg/Fidelity"
+url = "https://git.gtahub.st/808squigg/Fidelity"
+
+[[repo]]
+slug = "larp-more-better/larp-more-better"
+
+[[repo]]
+slug = "Praisser/DarlingLucia"
+
+[[repo]]
+slug = "ka1qux/clancy-larp"
+
+[[repo]]
+slug = "VictoryX-dev/Revive"
+
+[[repo]]
+slug = "fixafail/Legend"
+operator_build = true
+
+[[repo]]
+slug = "sh4rron/vcrr"

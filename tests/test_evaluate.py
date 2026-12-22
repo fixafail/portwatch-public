@@ -26,7 +26,7 @@ class FakeAI(ai.Adapter):
         self.name = name
         self.answer, self.report, self.merge, self.select = answer or {}, report, merge, select
         self.calls, self.prompts, self.blocks = [], [], []
-        self.effect, self.equal, self.menu = {}, {}, {}
+        self.effect, self.equal, self.menu, self.perf = {}, {}, {}, {}
 
     def _ask(self, prompt, schema, images, tmp):
         props = set(schema["properties"])
@@ -49,8 +49,13 @@ class FakeAI(ai.Adapter):
                               for b in data.split("### ")[1:]]}, {}
         if props == {"items"} and "menu" in schema["properties"]["items"]["items"]["properties"]:
             self.calls.append("menu")
-            return {"items": [{"menu": "no", "quote": "", "default": "on", "default_quote": "", "reason": "There is no entry.", "needs": [],
+            return {"items": [{"menu": "no", "quote": "", "path_quote": "", "default": "on", "default_quote": "", "reason": "There is no entry.", "needs": [],
                                **(self.menu(b) if callable(self.menu) else self.menu),
+                               "id": b.split(" ", 1)[0]} for b in data.split("### ")[1:]]}, {}
+        if props == {"items"} and "saves_work" in schema["properties"]["items"]["items"]["properties"]:
+            self.calls.append("perf")
+            return {"items": [{"saves_work": "unclear", "how": "none", "quote": "", "fps_quote": "", "reason": "Not shown.",
+                               **(self.perf(b) if callable(self.perf) else self.perf),
                                "id": b.split(" ", 1)[0]} for b in data.split("### ")[1:]]}, {}
         if props == {"items"} and "refuted" in schema["properties"]["items"]["items"]["properties"]:
             self.calls.append("check")
@@ -155,7 +160,7 @@ class TestVerdicts(EvalFixture):
         on = {"is_switch": True, "switch_default_on": True, "default_evidence": "static bool skip_bake = true;",
               "menu_switch": True, "menu_evidence": 'AddCheckbox("Baked decor", &skip_bake);'}
         checked = FakeAI(on)
-        checked.menu = {"menu": "yes", "quote": on["menu_evidence"]}
+        checked.menu = {"menu": "yes", "quote": on["menu_evidence"], "path_quote": "if (skip_bake) return;"}
         rep, _ = self.run_eval(checked)
         self.assertEqual((self.finding()["state"], rep.fidelity_score), ("menu_switch", 100.0))
         self.assertIn("Menu entry named by a reviewer: " + on["menu_evidence"], checked.prompts[-1] + "".join(checked.prompts))
@@ -169,6 +174,36 @@ class TestVerdicts(EvalFixture):
         rep, _ = self.run_eval(invented, FakeAI(on, name="codex"))
         self.assertEqual((self.finding()["state"], rep.quotes_rejected), ("held_back", 1))
         self.assertIn("no code quote proves the menu entry", self.finding()["audit_note"])
+
+    def test_dec065_menu_check_shows_the_engine_code_an_ai_asks_for(self):
+        self.change("menu.cpp", 'static bool decor = true;\nAddCheckbox("Baked decor", &decor);\nchoose_bake(decor);\n')
+        self.change("engine/bridge.cpp", "void choose_bake(bool on) {\n  store_choice(on);\n}\n")
+        self.change("bake.cpp", "static bool skip_bake = true;\nvoid store_choice(bool on) { skip_bake = !on; }\nvoid Bake() {\n"
+                                "  if (skip_bake) return; // HACK: skip the bake draw\n  DrawBake();\n}\n")
+        on = {"is_switch": True, "switch_default_on": True, "default_evidence": "static bool skip_bake = true;"}
+        checked = FakeAI(on)
+        checked.menu = lambda b: ({"menu": "yes", "quote": 'AddCheckbox("Baked decor", &decor);', "path_quote": "store_choice(on);"}
+                                  if "  store_choice(on);" in b and "AddCheckbox" in b else {"needs": ["choose_bake"]})
+        rep, _ = self.run_eval(checked)
+        shown = "".join(checked.prompts)
+        self.assertIn("Code of the names asked for:", shown)
+        self.assertIn("engine/bridge.cpp", shown)     # no menu file: found by its definition
+        self.assertEqual((self.finding()["state"], rep.fidelity_score), ("menu_switch", 100.0))
+
+    def test_dec066_perf_is_stored_per_shortcut_and_never_changes_points(self):
+        first = FakeAI()
+        first.perf = {"saves_work": "yes", "how": "skips_work", "quote": "if (std::getenv(\"XSX_SKIP_BAKE\")) return;"}
+        second = FakeAI(name="codex")
+        second.perf = first.perf
+        rep, _ = self.run_eval(first, second)
+        rows = self.con.execute("SELECT verdict, how, quote FROM perf").fetchall()
+        self.assertTrue(rows)
+        self.assertEqual({tuple(r) for r in rows}, {("saves_work", "skips_work", 'if (std::getenv("XSX_SKIP_BAKE")) return;')})
+        score = rep.fidelity_score
+        self.con.execute("DELETE FROM ai_answers WHERE kind='perf'")
+        rep, _ = self.run_eval()        # both say unclear: not shown, same points
+        self.assertEqual({r[0] for r in self.con.execute("SELECT verdict FROM perf")}, {"not_shown"})
+        self.assertEqual(rep.fidelity_score, score)
 
     def test_menu_bias_costs_no_fidelity_points_and_skips_triage(self):
         self.change("launcher/config.rs", 'let console = "series-s".into();\n')
@@ -544,6 +579,37 @@ class TestReportMetadata(EvalFixture):
         self.assertEqual([f["detail"] for f in res["fair_play"]], ["Async compute RT"])
         self.assertEqual(res["platforms"][0]["os"], "windows")
         self.assertEqual([f["fps"] for f in res["fps_reports"]], [42])  # 60 is not in the quote
+
+class TestMenuCarry(unittest.TestCase):
+    """DEC-064: under the stricter DEC-063 only a menu "yes" is asked again."""
+
+    def test_no_answers_are_kept_yes_answers_asked_again(self):
+        import json, tempfile
+        from pathlib import Path
+        from portwatch import db, evaluate
+        with tempfile.TemporaryDirectory() as tmp:
+            con = db.connect(Path(tmp) / "t.db")
+            row = lambda key, answer: (key, "menu", "claude", "m", "a.rs", json.dumps(answer), "2026-12-21T00:00:00+00:00")
+            con.executemany("INSERT INTO ai_answers(key, kind, adapter, model, path, answer, at) VALUES (?,?,?,?,?,?,?)",
+                            [row("old-no", {"menu": "no", "default": "on", "needs": ["x"]}),
+                             row("old-yes", {"menu": "yes", "quote": "checkbox(\"A\")", "default": "on"}),
+                             row("new-kept", {"menu": "yes", "path_quote": "read(a)"}),
+                             row("old-kept", {"menu": "no"})])
+            con.commit()
+            n = evaluate._carry_menu_no(con, [("new-no", "old-no"), ("new-yes", "old-yes"), ("new-kept", "old-kept"),
+                                              ("new-none", "old-none")])
+            got = evaluate._stored(con, {"new-no", "new-yes", "new-kept", "new-none"})
+            con.close()
+        self.assertEqual(n, 1)
+        self.assertEqual(set(got), {"new-no", "new-kept"})
+        self.assertEqual((got["new-no"]["menu"], got["new-no"]["path_quote"], got["new-no"]["carried_from"]),
+                         ("no", "", "old-no"))
+        self.assertEqual(got["new-kept"]["menu"], "yes")    # an answer to the new question is never replaced
+
+    def test_previous_rule_is_frozen(self):
+        from portwatch import ai, schemas
+        self.assertNotIn("path_quote", ai.load_prompt("legacy/hack_menu_v1"))
+        self.assertNotIn("path_quote", schemas.MENU_V1["properties"]["items"]["items"]["properties"])
 
 
 if __name__ == "__main__":

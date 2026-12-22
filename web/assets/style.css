@@ -162,6 +162,11 @@ a.tag:hover { text-decoration: none; border-color: var(--cyan); color: var(--tex
 .tag.warn { color: var(--amber); border-color: rgba(251, 191, 36, .48); background: rgba(251, 191, 36, .06); }
 .tag.bad { color: var(--red); border-color: rgba(248, 113, 113, .48); background: rgba(248, 113, 113, .06); }
 .tag.ok { color: var(--emerald); border-color: rgba(52, 211, 153, .48); background: rgba(52, 211, 153, .06); }
+.tag.perf { color: #c4a8ff; border-color: rgba(196, 168, 255, .45); background: rgba(196, 168, 255, .06); }
+.tag.perf.strong { font-weight: 700; border-color: rgba(196, 168, 255, .8); background: rgba(196, 168, 255, .14); }
+.perf-card { border-color: rgba(196, 168, 255, .55); box-shadow: 0 0 0 1px rgba(196, 168, 255, .18) inset; }
+.perf-card h2 { color: #c4a8ff; }
+.perf-proof { border-left: 3px solid rgba(196, 168, 255, .6); padding-left: 10px; margin: 6px 0; }
 .tag.info { color: var(--cyan); border-color: rgba(34, 211, 238, .45); background: rgba(34, 211, 238, .06); }
 
 /* inverted fidelity leaderboard */

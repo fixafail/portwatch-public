@@ -39,6 +39,20 @@ class TestOneAnswer(unittest.TestCase):
         self.assertEqual(state(menu_evidence='menu.toggle("Async shaders"', **kw), MENU_SWITCH)
         self.assertEqual(state(menu_evidence='menu.toggle("Something else"', **kw), UNPROVEN)
 
+    def test_dec063_menu_check_needs_the_entry_and_the_place_that_reads_its_value(self):
+        code = 'Add-Choice "budget" @("Auto", "default"), @("The game\'s own, always", "title")\n' \
+               'if ($opt["budget"] -notin "default", "title") { $args += "--budget" }\n' \
+               'if (budget == "title") { return game_own(); }\n'
+        entry = 'Add-Choice "budget" @("Auto", "default")'
+        yes = lambda path: {"menu": "yes", "quote": entry, "path_quote": path}
+        no = {"menu": "no", "quote": "", "path_quote": ""}
+        self.assertIsNone(judge.menu(yes(""), no, code))                         # the label alone is a claim
+        self.assertIsNone(judge.menu(yes("return made_up();"), no, code))         # the path must be in the code
+        self.assertIsNone(judge.menu(yes(entry), no, code))                       # and another place than the entry
+        self.assertIsNone(judge.menu({**yes('if (budget == "title")'), "quote": "invented entry"}, no, code))
+        proof = yes('if (budget == "title") { return game_own(); }')
+        self.assertIs(judge.menu(no, proof, code), proof)                       # one complete proof is enough
+
     def test_dec049_cap_of_a_top_level_costs_nothing_but_only_as_p3_and_with_a_quote(self):
         self.assertEqual(state(category="P3", upper_limit=True), UPPER_LIMIT)
         self.assertEqual(state(category="P1", upper_limit=True), ACTIVE)
@@ -91,6 +105,37 @@ class TestGroups(unittest.TestCase):
         g = judge.merge_groups(ids, [["a", "b"], ["c"], ["d"]], [["a"], ["b", "c"], ["d"]])
         self.assertEqual((g["a"], g["b"], g["c"], g["d"]), ("a", "a", "a", "d"))
         self.assertEqual(judge.merge_groups(ids, [["x", "a"]]), {i: i for i in ids})  # invented ids ignored
+
+
+class TestPerf(unittest.TestCase):
+    """DEC-066: whether a shortcut saves work is shown only if both audits agree and quote the code."""
+    CODE = "if (skip_ao) return;\nrender_scale = 0.5f;"
+    MSG = "skip AO pass, +14 fps on a 3060 in the city"
+
+    def ans(self, saves="yes", quote="if (skip_ao) return;", fps="", how="skips_work"):
+        return {"saves_work": saves, "how": how, "quote": quote, "fps_quote": fps, "reason": "The pass is skipped."}
+
+    def test_both_with_quotes_saves_work(self):
+        r = judge.perf(self.ans(), self.ans(), self.CODE, self.MSG)
+        self.assertEqual((r["perf"], r["perf_how"], r["perf_fps"]), (judge.SAVES_WORK, "skips_work", ""))
+
+    def test_one_doubt_or_an_invented_quote_is_not_shown(self):
+        for b in (self.ans("unclear", ""), self.ans("no"), self.ans(quote="DrawNothing();")):
+            self.assertEqual(judge.perf(self.ans(), b, self.CODE, self.MSG)["perf"], judge.NOT_SHOWN)
+
+    def test_both_no_is_no_saving(self):
+        self.assertEqual(judge.perf(self.ans("no"), self.ans("no"), self.CODE, "")["perf"], judge.NO_SAVING)
+
+    def test_measured_number_only_verbatim_from_the_message_with_a_frame_rate(self):
+        r = judge.perf(self.ans(fps="+14 fps on a 3060"), self.ans(), self.CODE, self.MSG)
+        self.assertEqual(r["perf_fps"], "+14 fps on a 3060")
+        for fps in ("+20 fps on a 3060", "skip AO pass"):    # not in the message, or without a number
+            self.assertEqual(judge.perf(self.ans(fps=fps), self.ans(fps=fps), self.CODE, self.MSG)["perf_fps"], "")
+        self.assertEqual(judge.perf(self.ans("no", fps="+14 fps on a 3060"), self.ans("no"), self.CODE, self.MSG)["perf_fps"], "")
+
+    def test_different_kinds_of_saving_become_other(self):
+        r = judge.perf(self.ans(), self.ans(how="lower_resolution"), self.CODE, self.MSG)
+        self.assertEqual(r["perf_how"], "other")
 
 
 if __name__ == "__main__":

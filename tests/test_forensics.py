@@ -40,6 +40,7 @@ CASES = [
     ("linux/launcher.py", '"console": ("Series S", "Series X"),', "default_console"),
     ("crates/larp-gpu/src/dlss.rs", "static ASKED_SCALE: AtomicU32 = AtomicU32::new(0x3F00_0000);", "default_scale"),
     ("crates/larp-hle/src/settings.rs", "Target::UpscalerScale => value.unwrap_or(0.5),", "default_scale"),
+    ("crates/larp-gpu/src/dlss.rs", "        Console::SeriesX => 0.5,", "default_scale"),  # DEC-063
     ("launcher/bin/default-settings.ini", "frame_generation = 2x", "default_framegen"),
     ("launcher/defaults.toml", "rt_dynamic_shadows = false", "default_rt"),
     ("crates/larp-hle/src/settings.rs", "Target::Sharpening => value.unwrap_or(0.2),", "default_sharpening"),

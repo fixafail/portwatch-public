@@ -36,6 +36,8 @@ class TestKeeps(unittest.TestCase):
         self.assertIn("driver-drs", match_line("NvAPI_DRS_SetSetting(hSession, hProfile, &s);"))
         self.assertIn("mip-bias", match_line("sampler.MipLODBias = -4.0f;"))
         self.assertIn("default-res", match_line('console: "series-s".into(),'))
+        self.assertIn("default-res", match_line("        Console::SeriesX => 0.5,"))  # DEC-063
+        self.assertNotIn("default-res", match_line("        Console::SeriesX => 0.75,"))
 
     def test_strong_words_and_skip_with_game_object(self):
         self.assertIn("hack", match_line("// HACK: skip the decoration bake for now"))

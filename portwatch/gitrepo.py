@@ -156,6 +156,11 @@ def patch_ids(repo: Path, shas: list[str]) -> dict[str, str]:
     return result
 
 
+def contains(repo: Path, rev: str, text: str) -> bool:
+    """Whether a file of this commit contains `text` literally (one line; only reads the repository)."""
+    return bool(text.strip()) and bool(git(repo, "grep", "-F", "-l", "-I", "-e", text.strip(), rev, "--", check=False).strip())
+
+
 def read_file(repo: Path, rev: str, file: str) -> str | None:
     out = subprocess.run(["git", "--git-dir", str(repo), "show", f"{rev}:{file}"],
                          capture_output=True, env=_env())

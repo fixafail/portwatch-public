@@ -35,7 +35,8 @@ REVIEW_BATCH = 8
 CONTEXT_RADIUS = 25
 RELATED_LINES = 16
 SECOND_BATCH = 4        # items of the second look are larger
-MENU_LOOKS = 4          # rounds of the menu check; each one after the second shows only new places
+MENU_LOOKS = 5          # rounds of the menu check; each one after the second shows only new places
+MENU_DEF_CHARS = 9_000  # DEC-065: code of the names the AIs asked for, per item and round
 LOOKS = 2               # rounds with looked up code; the second only where a penalty hangs on a proof
 MAX_NEEDS = 10          # names looked up per line, both audits together
 DOC_CHARS = 4000
@@ -75,6 +76,7 @@ class EvalReport:
     compared: int = 0           # lines that count in another build and were asked again here
     equal_added: int = 0        # of these: confirmed here as well
     in_menu: int = 0            # counted at first, but a menu entry switches it off
+    menu_carried: int = 0       # menu answers "no entry" kept from the previous rule (DEC-064)
     second_looks: int = 0       # lines answered again with the code that was missing
     confirmed_sites: int = 0
     held_back: int = 0
@@ -161,6 +163,10 @@ def _ask_check(adapter: ai.Adapter, items: list[Item]) -> dict[str, object]:
     return _ask_items("hack_check", schemas.CHECK, adapter, items)
 
 
+def _ask_perf(adapter: ai.Adapter, items: list[Item]) -> dict[str, object]:
+    return _ask_items("hack_perf", schemas.PERF, adapter, items)
+
+
 def _ask_effect(adapter: ai.Adapter, items: list[Item]) -> dict[str, object]:
     return _ask_items("hack_effect", schemas.EFFECT, adapter, items)
 
@@ -202,6 +208,33 @@ def _stored(con, keys: set[str]) -> dict[str, object]:
         out |= {r["key"]: json.loads(r["answer"]) for r in con.execute(
             f"SELECT key, answer FROM ai_answers WHERE key IN ({','.join('?' * len(part))})", part)}
     return out
+
+
+def _carry_menu_no(con, pairs: list[tuple[str, str]]) -> int:
+    """DEC-064: DEC-063 only adds a condition for a menu "yes". An answer of the previous menu check that found no entry
+    is therefore still the answer under the new rule and is copied to the new question (new key, old key). A "yes" is
+    never copied: it is asked again."""
+    have = _stored(con, {new for new, _ in pairs}).keys()
+    want = {new: old for new, old in pairs if new not in have}
+    if not want:
+        return 0
+    rows = []
+    olds = sorted(set(want.values()))
+    for i in range(0, len(olds), 500):
+        part = olds[i:i + 500]
+        rows += con.execute(f"SELECT key, kind, adapter, model, path, answer FROM ai_answers WHERE key IN "
+                            f"({','.join('?' * len(part))})", part).fetchall()
+    old = {r["key"]: r for r in rows}
+    copies = []
+    for new, key in want.items():
+        if key in old and (a := json.loads(old[key]["answer"])).get("menu") == "no":
+            r = old[key]
+            copies.append((new, r["kind"], r["adapter"], r["model"], r["path"],
+                           json.dumps(a | {"path_quote": "", "carried_from": key}), now()))
+    con.executemany("INSERT OR IGNORE INTO ai_answers(key, kind, adapter, model, path, answer, at) VALUES (?,?,?,?,?,?,?)",
+                    copies)
+    con.commit()
+    return len(copies)
 
 
 def _answers(con, kind: str, ask: Callable, size: int, questions: list[tuple[ai.Adapter, Item]],
@@ -379,6 +412,7 @@ def scan_deviations(con, repo: sqlite3.Row, mirror: Path, adapter: ai.Adapter, r
     claims = claims or Claims()
     audit = audit_build(con, repo, mirror, adapter, report, reviewer_adapter, pool, claims, **kw)
     settle(con, audit, (adapter, reviewer_adapter), pool, claims, corrections, operator_build)
+    perf_check(con, audit, (adapter, reviewer_adapter), pool, claims)
     store(con, audit, upstream)
 
 
@@ -507,6 +541,41 @@ def store(con, audit: Audit, upstream: str | None = None) -> None:
                  audit.not_shipped)
 
 
+PERF_STATES = (judge.ACTIVE, judge.MENU_SWITCH, judge.OPT_IN, judge.UPPER_LIMIT)
+PERF_MESSAGE = 1_500    # characters of the commit message shown
+
+
+def perf_check(con, audit: Audit, adapters: tuple[ai.Adapter, ai.Adapter], pool: AIPool, claims: Claims) -> None:
+    """DEC-066: for each listed shortcut both audits say whether it does less work per frame than the console.
+    One question per shortcut, about its first site; the answer holds for all its sites. Information only."""
+    found = audit.found
+    listed = {k: f for k, f in found.items() if f["state"] in PERF_STATES and k in audit.material}
+    groups: dict[str, list[str]] = {}
+    for k in sorted(listed, key=lambda k: (listed[k]["path"], listed[k]["line"], k)):
+        groups.setdefault(listed[k].get("group_key") or k, []).append(k)
+    known = dict(con.execute("SELECT line_key, introduced_sha FROM findings WHERE repo_id=?", (audit.repo["id"],)))
+    idents = [_identity(a, ai.load_prompt("hack_perf"), schemas.PERF) for a in adapters]
+    items: dict[str, tuple[list[str], str | None, str, list[Item]]] = {}
+    for g, ks in groups.items():
+        f, m = listed[ks[0]], audit.material[ks[0]]
+        sha = known.get(ks[0]) or blame_line(audit.mirror, audit.repo["head_sha"], f["path"], f["line"])
+        row = con.execute("SELECT message FROM commits WHERE sha=?", (sha,)).fetchone() if sha else None
+        message = ((row["message"] if row else "") or "").strip()[:PERF_MESSAGE]
+        claim = _claim(f)
+        text = f"{m.prompt}\n{claim}\nCommit message:\n{message or '(not known)'}"
+        items[g] = ks, sha, message, [Item(_hash("perf", ident, m.key, claim, message), f["path"], text)
+                                      for ident in idents]
+    answers, _ = _answers(con, "perf", _ask_perf, SECOND_BATCH,
+                          [(a, v[3][n]) for n, a in enumerate(adapters) for v in items.values()], pool, claims)
+    for ks, sha, message, pair in items.values():
+        a, b = (answers[it.key] for it in pair)
+        res = judge.perf(a, b, audit.material[ks[0]].shown, message)
+        res |= {"perf_reason": clean_prose(res["perf_reason"]), "perf_sha": sha if res["perf_fps"] else None,
+                "perf_from": None}
+        for k in ks:
+            found[k] |= res
+
+
 def _claim(f: dict) -> str:
     return (f"Finding: {f['pillar']} {f['category']}\n  code: {f['quote']}\n"
             + (f"  proof that it is on by default: {f['default_evidence']}\n" if f["default_evidence"] else "")
@@ -559,29 +628,46 @@ def _menu_check(con, audit: Audit, adapters: tuple[ai.Adapter, ai.Adapter], pool
     claimed = {k for k, f in todo.items() if f["menu_evidence"]}
     said: dict[str, str] = {}
     idents = [_identity(a, ai.load_prompt("hack_menu"), schemas.MENU) for a in adapters]
+    before = [_identity(a, ai.load_prompt("legacy/hack_menu_v1"), schemas.MENU_V1) for a in adapters]  # DEC-064
     needs: dict[str, set[str]] = {k: set() for k in todo}
+    asked: dict[str, list[str]] = {k: [] for k in todo}     # the names as the AIs wrote them, with their module
     seen: dict[str, set[tuple[str, int]]] = {k: set() for k in todo}
     shown_code = ""     # an answer may quote the entry from the question next to it
     for look in range(MENU_LOOKS):
         items: dict[str, tuple[str, list[Item]]] = {}
+        carry: list[tuple[str, str]] = []
+        waiting: dict[str, set[str]] = {}   # nothing new to show in this round: the names wait for the last one
+        lookup = (prefilter.Definitions(texts, {n for k in needs for n in [*asked[k], *needs[k]]})
+                  if look == MENU_LOOKS - 1 else None)   # DEC-065: a last round, the earlier ones stay as they were
         for k in needs:
             f, m = found[k], audit.material[k]
             own = (f["line_text"], f["quote"], f["default_evidence"])
-            if look < 2:
+            if look < 2 or lookup:      # the last round shows the menu code again, next to the code it asked for
                 now: set[tuple[str, int]] = set()
                 code = search.mentions(needs[k], prefilter.switch_names(*own) | prefilter.names_in(*own[1:]),
                                        prefilter.switch_names(m.shown), seen=now)
                 seen[k] |= now
-            elif not (code := search.mentions(needs[k], seen=seen[k])):
+            else:
+                code = search.mentions(needs[k], seen=seen[k])
+            defs = _menu_defs(lookup, [*asked[k], *sorted(needs[k])], f["path"], seen[k]) if lookup else ""
+            if lookup and not defs:
+                continue    # the last round has nothing to show that the earlier ones did not
+            if look >= 2 and not code:
+                waiting[k] = needs[k]
                 continue
             more = (f"Possible menu code:\n{code or '  (no mention found)'}"
+                    + (f"\nCode of the names asked for:\n{defs}" if defs else "")
                     + (f"\nPlaces that set the switches:\n{_numbered(set_by[k])}" if set_by[k] else "")
                     + (f"\nMenu entry named by a reviewer: {f['menu_evidence']}" if k in claimed else ""))
             text = f"{m.prompt}\n{_claim(f)}\n{more}"
-            items[k] = code, [Item(_hash("menu", ident, m.key, _claim(f), more), f["path"], text) for ident in idents]
+            items[k] = f"{code}\n{defs}", [Item(_hash("menu", ident, m.key, _claim(f), more), f["path"], text)
+                                            for ident in idents]
+            carry += [(it.key, _hash("menu", old, m.key, _claim(f), more)) for it, old in zip(items[k][1], before)]
+        report.menu_carried += _carry_menu_no(con, carry)
         answers, _ = _answers(con, "menu", _ask_menu, SECOND_BATCH,
                               [(a, pair[n]) for n, a in enumerate(adapters) for _, pair in items.values()], pool, claims)
         missing: dict[str, set[str]] = {}
+        asked = {k: asked[k] if k in waiting else [] for k in todo}
         shown_code = "\n".join([shown_code, *(code for code, _ in items.values())])
         for k, (_, pair) in items.items():
             a, b = (answers[it.key] for it in pair)
@@ -589,12 +675,13 @@ def _menu_check(con, audit: Audit, adapters: tuple[ai.Adapter, ai.Adapter], pool
             if proof := judge.off_at_start(a, b, _plain(set_by[k])):
                 found[k] |= {"state": judge.OPT_IN, "default_evidence": proof["default_quote"], "menu_evidence": None,
                              "audit_note": f"The build itself switches this off at the start. {clean_prose(proof['reason'])}"}
-            elif proof := judge.menu(a, b, shown_code + "\n" + audit.material[k].shown):
+            elif proof := judge.menu(a, b, "\n".join((shown_code, audit.material[k].shown, _plain(set_by[k])))):
                 found[k] |= {"state": judge.MENU_SWITCH, "menu_evidence": proof["quote"],
                              "audit_note": f"The player can switch this off in a menu. {clean_prose(proof['reason'])}"}
             elif names := {n for x in (a, b) for n in prefilter.names_in(*x["needs"][:5])}:
                 missing[k] = names
-        needs = missing
+                asked[k] = list(dict.fromkeys(n for x in (a, b) for n in x["needs"][:5]))
+        needs = missing | waiting
     for k in claimed:
         if found[k]["state"] == judge.ACTIVE:
             found[k] |= {"menu_evidence": None, "audit_note":
@@ -608,6 +695,23 @@ def _menu_check(con, audit: Audit, adapters: tuple[ai.Adapter, ai.Adapter], pool
             f |= {"state": judge.MENU_SWITCH, "menu_evidence": entry[same[0]]["menu_evidence"],
                   "audit_note": "The player can switch this off in a menu, as the other code of the same switch shows."}
     report.in_menu = sum(f["state"] == judge.MENU_SWITCH for f in todo.values())
+
+
+def _menu_defs(lookup: prefilter.Definitions, names: list[str], near: str, seen: set[tuple[str, int]]) -> str:
+    """DEC-065: the definitions of the names an AI asked for, in the whole source of the build. The path from a menu
+    value to the code of a finding often runs through engine code that no menu file mentions. Places shown before
+    in this check are left out, and what is shown now is added to `seen`."""
+    out, size = [], 0
+    for path, lo, lines in lookup.blocks(names, near):
+        span = range(lo, lo + len(lines))
+        if all((path, n) in seen for n in span):
+            continue
+        size += sum(map(len, lines))
+        if size > MENU_DEF_CHARS:
+            break
+        seen.update((path, n) for n in span)
+        out.append(f"  {path}:\n" + "\n".join(f"  {n:>6}  {t}" for n, t in zip(span, lines)))
+    return "\n".join(out)
 
 
 def _third_check(con, found: dict[str, dict], shown: dict[str, Material], checker: ai.Adapter, pool: AIPool,
@@ -740,6 +844,11 @@ def _store_audit(con, repo: sqlite3.Row, mirror: Path, texts: dict[str, str], fo
             con.execute("UPDATE findings SET state=?, removed_sha=? WHERE id=?",
                         ("fixed" if k in fixed else "withdrawn", rev if k in fixed else None, r["id"]))
         report.findings_fixed = len(fixed)
+        con.execute("DELETE FROM perf WHERE repo_id=?", (rid,))
+        con.executemany("INSERT INTO perf(repo_id, line_key, verdict, how, quote, reason, fps_quote, fps_sha, from_build) "
+                        "VALUES (?,?,?,?,?,?,?,?,?)",
+                        [(rid, k, f["perf"], f["perf_how"], f["perf_quote"], f["perf_reason"], f["perf_fps"],
+                          f["perf_sha"], f.get("perf_from")) for k, f in found.items() if f.get("perf")])
         rows = con.execute("SELECT * FROM findings WHERE repo_id=? AND state != 'withdrawn'", (rid,)).fetchall()
         res = compute_fidelity([finding_to_deviation(r) for r in rows])
         con.execute(

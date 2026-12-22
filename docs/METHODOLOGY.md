@@ -115,7 +115,8 @@ resolution targets and 24 engine settings until the player switches back to Seri
 
 ### B2: Sub-Console Default Render Scale {#b2}
 Default upscaler scale starts below retail Series X's `2/3` (`0.667`) baseline, such as `0.5`
-(50% Performance mode, IEEE float `0x3F00_0000`).
+(50% Performance mode, IEEE float `0x3F00_0000`). This also applies when the default is chosen per console
+profile, for example `Console::SeriesX => 0.5`.
 
 ### B3: Default Frame Generation {#b3}
 Frame Generation (`2x` or higher) is switched on automatically on first launch rather than being
@@ -151,6 +152,24 @@ menu_bias           = min(30.0, sum of unique active bias factors B1..B5)
 
 **Ranks:** builds with the same score share a rank. Menu Bias, activity, and stars never break a tie.
 A build without a complete audit has no score and no rank.
+
+### FPS shortcuts {#fps-shortcuts}
+
+For every listed shortcut (counted, menu switch, off by default, top level only, stock default) both audits
+answer one more question: does its code make the computer do less work per frame than the retail Xbox
+Series X? Examples are a skipped pass, a lower resolution, fewer samples or rays, a lower level of detail or
+cheaper math. Less work per frame is what can raise the frame rate.
+
+- A shortcut is shown as an **FPS shortcut** only if both audits say so and both quote the code that leaves
+  the work out. A program checks every quote against the source. If one audit doubts it, it is not shown.
+- Code cannot show by how much the frame rate rises. A number appears only where the developer reported a
+  measured frame rate or frame time in the commit that added the code. It is quoted word for word with a
+  link to that commit. Portwatch never runs a build and measures nothing itself.
+- One shortcut with several code sites is asked once.
+- Equal code gets the same answer in every build. If both audits prove a saving for a line in one build, it
+  holds for the same line in another build whose source contains the quoted code too, and the page names
+  that build. A shortcut is one answer, so the proof covers all its code sites. If both audits prove a saving in one build and both prove none in another, it stays open everywhere.
+- This is information. It never changes the Fidelity Score, the grade or the rank.
 
 ## 5. Verification & Fairness {#verification}
 
@@ -202,7 +221,13 @@ A build without a complete audit has no score and no rank.
   collects the places in the launcher, settings, and menu code that mention the same names. If one of the two
   audits proves with a quote that a menu entry brings the original behavior back, the finding is listed with 0 points.
   An entry that covers only a part of the finding does not count, and neither does a free number or a list of
-  sizes in which no value is marked as the game's own.
+  sizes in which no value is marked as the game's own. The label of an entry is a claim of the build: the proof
+  quotes the entry and, in a second quote, the code that reads the chosen value and with it leaves the effect out.
+  If that code treats the value like one that keeps the effect, the entry does not count. When an audit asks for
+  code that is not shown, the next round also shows where the names it asked for are defined in the whole
+  source of the build, because the path from a menu value to the finding often runs through engine code.
+  This second quote became a requirement on 2026-12-22. Answers of the earlier check that found no entry were
+  kept, because a stricter rule cannot turn them into a menu entry. Every earlier menu entry was checked again.
 - **Values set by the build itself:** a build can set its own switches at the start, for example in a list of
   defaults or in the launcher. A program shows these places with their conditions to both audits. If they prove
   that the build switches the effect off for everyone, the finding costs nothing.

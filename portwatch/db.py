@@ -97,6 +97,20 @@ CREATE TABLE IF NOT EXISTS findings (
     removed_sha       TEXT                              -- first audited commit without it (state fixed)
 );
 
+-- DEC-066: whether a listed shortcut does less work per frame than the console; information, never points
+CREATE TABLE IF NOT EXISTS perf (
+    repo_id   INTEGER NOT NULL REFERENCES repos(id),
+    line_key  TEXT NOT NULL,
+    verdict   TEXT NOT NULL,                  -- saves_work | no_saving | not_shown
+    how       TEXT,                           -- kind of saved work (schemas.PERF)
+    quote     TEXT,                           -- verbatim code both audits rely on
+    reason    TEXT,
+    fps_quote TEXT,                           -- measured number, verbatim from the commit message
+    fps_sha   TEXT,                           -- that commit
+    from_build TEXT,                          -- the proof comes from the same code in this build
+    PRIMARY KEY (repo_id, line_key)
+);
+
 CREATE TABLE IF NOT EXISTS scores (
     repo_id              INTEGER NOT NULL REFERENCES repos(id),
     at                   TEXT NOT NULL,
@@ -185,6 +199,8 @@ def connect(path: str | Path) -> sqlite3.Connection:
         raise RuntimeError(f"{path} has database version {old[0]}, this Portwatch needs {SCHEMA_VERSION}. "
                            "Move the file away and run crawl + evaluate again.")
     con.executescript(SCHEMA)
+    if "from_build" not in {r[1] for r in con.execute("PRAGMA table_info(perf)")}:    # DEC-066, added later
+        con.execute("ALTER TABLE perf ADD COLUMN from_build TEXT")
     _ensure_indexes(con)
     con.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)",
                 (str(SCHEMA_VERSION),))

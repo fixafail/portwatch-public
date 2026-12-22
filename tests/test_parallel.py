@@ -27,7 +27,7 @@ class SlowAI(FakeAI):
         self.delay, self.fail_on = delay, fail_on
         self.lock = threading.Lock()
         self.active = self.peak = 0
-        self.lines, self.effect_lines, self.menu_lines = [], [], []
+        self.lines, self.effect_lines, self.menu_lines, self.perf_lines = [], [], [], []
 
     def _ask(self, prompt, schema, images, tmp):
         with self.lock:
@@ -39,7 +39,8 @@ class SlowAI(FakeAI):
                 raise ai.AIError("simulated limit")
             if set(schema["properties"]) == {"items"}:
                 fields = schema["properties"]["items"]["items"]["properties"]
-                seen = self.effect_lines if "effect" in fields else self.menu_lines if "menu" in fields else self.lines
+                seen = (self.effect_lines if "effect" in fields else self.menu_lines if "menu" in fields
+                        else self.perf_lines if "saves_work" in fields else self.lines)
                 with self.lock:
                     seen.extend(l for l in prompt.splitlines() if l.startswith(">>"))
             return super()._ask(prompt, schema, images, tmp)

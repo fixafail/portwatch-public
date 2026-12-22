@@ -162,6 +162,14 @@
       `Menu Bias ${PW.num1(bias)}/30`);
   }
 
+  // DEC-066: information only, never part of the score
+  const PERF_TITLE = "Listed shortcuts whose code proves, for both audits, that they do less work per frame than the retail Xbox Series X. Less work can raise the frame rate. This is information only and does not change the score.";
+  function perfTag(p) {
+    if (!p.perf || p.fidelity_score === null) return null;
+    return h("span", { class: "tag perf" + (p.perf.saves_work ? " strong" : ""), title: PERF_TITLE },
+      `FPS shortcuts: ${p.perf.saves_work} of ${p.perf.listed}`);
+  }
+
   function row(p, kind) {
     const counts = p.counts || { active: 0, own: 0, inherited: 0, fixed: 0 };
     const latestRel = p.releases && p.releases.length ? p.releases[0].ref : null;
@@ -203,7 +211,8 @@
         h("div", { class: "fbar-meta" },
           h("span", { class: devBadgeCls }, devText),
           counts.fixed ? h("span", { class: "tag ok" }, `${counts.fixed} fixed`) : null,
-          biasTag(p.menu_bias))),
+          biasTag(p.menu_bias),
+          perfTag(p))),
       h("div", { class: "score-col" },
         h("div", { class: "score-top" },
           h("b", { class: "score-num score-text " + PW.tierClass(p.fidelity_score) }, PW.num1(p.fidelity_score)),
@@ -247,6 +256,7 @@
           h("th", { class: "num" }, "Fidelity"),
           ...cats.map(c => h("th", { class: "mhead", title: `${c.label} (max -${c.budget})` }, c.id)),
           h("th", { class: "num" }, "Menu Bias"),
+          h("th", { class: "num", title: PERF_TITLE }, "FPS Shortcuts"),
           h("th", { class: "num" }, "Fixes"),
           h("th", {}, "Wiki"))),
         h("tbody", {}, rows.map(p => h("tr", {},
@@ -254,6 +264,7 @@
           h("td", { class: "num" }, h("b", { class: "score-text " + PW.tierClass(p.fidelity_score) }, PW.num1(p.fidelity_score)), " ", p.grade || ""),
           ...(p.category_breakdown || []).map(cat => matrixCell(p, cat)),
           h("td", { class: "num" }, p.menu_bias !== null ? `${PW.num1(p.menu_bias)}/30` : "-"),
+          h("td", { class: "num" }, p.perf ? `${p.perf.saves_work}/${p.perf.listed}` : "-"),
           h("td", { class: "num" }, String((p.counts && p.counts.fixed) || 0)),
           h("td", {}, h("a", { href: "project.html?p=" + encodeURIComponent(p.slug) }, "Report ->")))))),
       h("p", { class: "note" }, "Cells show active deviation count and deducted Fidelity points per category. Click any build to open its full source-linked wiki report."));
@@ -288,12 +299,14 @@
       const active = (p.bias_breakdown || []).filter(x => x.active).map(x => x.code).join(", ");
       return p.menu_bias !== null ? `${PW.num1(p.menu_bias)} / 30` + (active ? ` (${active})` : " (none confirmed)") : "-";
     };
+    const fmtPerf = p => p.perf ? `${p.perf.saves_work} of ${p.perf.listed} listed shortcuts save work per frame` : "-";
     const fmtLin = p => p.lineage ? `${p.lineage.own} own, ${p.lineage.shared + p.lineage.copied} upstream, ${p.lineage.behind} behind` : "origin not determined";
     const fmtAct = p => `${p.activity.commits_7d} (7d) / ${p.activity.commits_30d} (30d) / ${p.activity.commits_total} total`;
 
     const cmpRows = [
       ["Fidelity Score", `${PW.num1(a.fidelity_score)} / 100 (${a.grade || "-"})`, `${PW.num1(b.fidelity_score)} / 100 (${b.grade || "-"})`],
       ["Out-of-the-Box Menu Bias", fmtBias(a), fmtBias(b)],
+      ["FPS Shortcuts (information, 0 penalty)", fmtPerf(a), fmtPerf(b)],
       ["Active Engine Deviations", fmtDev(a), fmtDev(b)],
       ["Hall of Fixes (removed)", String((a.counts && a.counts.fixed) || 0), String((b.counts && b.counts.fixed) || 0)],
       ["Limited Top Quality Levels (0 penalty)", String((a.counts && a.counts.upper_limit) || 0), String((b.counts && b.counts.upper_limit) || 0)],

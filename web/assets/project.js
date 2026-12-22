@@ -103,6 +103,8 @@
     h("div", { class: "infobox-grid" },
       h("div", { class: "infobox-cell" }, h("span", {}, "Active Deviations"), h("b", {}, ifAudited(`${counts.active}` + PW.origin(p, counts.own, counts.inherited)))),
       h("div", { class: "infobox-cell" }, h("span", {}, "Menu Bias (separate)"), h("b", {}, p.menu_bias !== null ? `${PW.num1(p.menu_bias)} / 30` : "-")),
+      h("div", { class: "infobox-cell" }, h("span", {}, "FPS Shortcuts"), h("b", { title: "Listed shortcuts that do less work per frame than the console (information only)" },
+        p.perf ? h("a", { href: "#fps-shortcuts" }, `${p.perf.saves_work} of ${p.perf.listed}`) : "-")),
       h("div", { class: "infobox-cell" }, h("span", {}, "Hall of Fixes"), h("b", {}, ifAudited(String(counts.fixed)))),
       h("div", { class: "infobox-cell" }, h("span", {}, "Not Counted"), h("b", { title: "Audits disagree / neither audit could settle the line" }, ifAudited(`${counts.held_back} disputed / ${counts.unresolved} unsettled`))),
       h("div", { class: "infobox-cell" }, h("span", {}, "Audited Commit"),
@@ -110,6 +112,37 @@
       h("div", { class: "infobox-cell" }, h("span", {}, "Last Audit"), h("b", {}, PW.ago(p.audited_at)))));
 
   const wikiHead = h("div", { class: "wiki-head" }, heroCard, infobox);
+
+  // DEC-066: whether a shortcut does less work per frame than the console; information only
+  const HOW_LABEL = { skips_work: "skips work", lower_resolution: "lower resolution", fewer_samples: "fewer samples",
+    lower_detail: "lower detail", cheaper_math: "cheaper math", less_cpu_work: "less CPU work", other: "less work" };
+  const perfOf = f => (f.perf && f.perf.verdict) || "not_shown";
+  const fromNote = x => x && x.from_build ? h("p", { class: "note" }, "Same code as in ",
+    h("a", { href: "project.html?p=" + encodeURIComponent(x.from_build) + "#fps-shortcuts" }, x.from_build.split("/")[1]),
+    ", where both audits proved the saving.") : null;
+
+  // ---- FPS shortcuts (DEC-066): right below the overview, so that it cannot be missed
+  const perf = p.perf;
+  const STATE_LABEL = { active: "counted", menu_switch: "menu switch", opt_in: "off by default", upper_limit: "top level only",
+    menu_bias: "stock default" };
+  const perfCard = h("section", { class: "card section perf-card", id: "fps-shortcuts" },
+    h("h2", {}, perf ? `FPS Shortcuts: ${perf.saves_work} of ${perf.listed} listed shortcuts save work per frame` : "FPS Shortcuts"),
+    h("p", { class: "note" }, "For every listed shortcut both audits answer whether its code does less work per frame than the retail Xbox Series X, for example by skipping a pass or rendering at a lower resolution. Less work can raise the frame rate. Code cannot show by how much, so a number appears only where the developer measured one in the commit that added the code. This is information only and does not change the score. ",
+      h("a", { href: "methodology.html#fps-shortcuts" }, "How it is checked ->")),
+    !perf ? h("p", { class: "empty" }, "Not audited yet.")
+      : perf.shortcuts.length ? perf.shortcuts.map(s => h("div", { class: "item" },
+        h("div", { class: "meta" },
+          h("span", { class: "tag perf strong" }, HOW_LABEL[s.how] || "less work"),
+          h("span", { class: "tag" }, s.category),
+          h("span", { class: "tag" }, s.category && s.category[0] === "B" ? "stock default" : STATE_LABEL[s.state] || s.state),
+          PW.ext(s.url, `${s.path}:${s.line} ->`)),
+        h("p", {}, s.reason || ""),
+        fromNote(s),
+        h("blockquote", { class: "mono" }, s.quote || ""),
+        s.fps_quote ? h("p", { class: "note" }, h("b", {}, "Measured by the developer: "), `"${s.fps_quote}"`,
+          s.fps_url ? [" ", PW.ext(s.fps_url, "commit ->")] : null) : null))
+      : h("p", { class: "note" }, "The code of no listed shortcut proves that it does less work per frame."),
+    perf && perf.no_saving ? h("p", { class: "note" }, `${perf.no_saving} listed shortcut${perf.no_saving === 1 ? "" : "s"} keep the amount of work, as both audits show. For the rest the audits did not both prove a saving.`) : null);
 
   // ---- 2. Score Breakdown (P1..P5)
   const breakdownRows = (p.category_breakdown || []).map(c => h("tr", {},
@@ -149,6 +182,22 @@
     h("td", { class: "num" }, ifAudited(b.active ? `+${b.points}` : "0")),
     h("td", { class: "num" }, !audited ? "not audited yet" : b.active ? `${b.count} site${b.count === 1 ? "" : "s"}` : "not confirmed")));
 
+  function perfBadge(f) {
+    if (perfOf(f) === "saves_work") return h("span", { class: "tag perf strong", title: "Both audits quote code that does less work per frame than the console" },
+      "FPS shortcut: " + (HOW_LABEL[f.perf.how] || "less work"));
+    if (perfOf(f) === "no_saving") return h("span", { class: "tag", title: "Both audits quote code that keeps the amount of work" }, "no work saved");
+    return h("span", { class: "tag", title: "The audits did not both prove a saving of work" }, "work saving not shown");
+  }
+  function perfProof(f) {
+    if (perfOf(f) !== "saves_work") return null;
+    return h("div", { class: "perf-proof" },
+      h("p", { class: "note" }, h("b", {}, "Why it can raise FPS: "), f.perf.reason || ""),
+      fromNote(f.perf),
+      f.perf.quote ? h("blockquote", { class: "mono" }, f.perf.quote) : null,
+      f.perf.fps_quote ? h("p", { class: "note" }, h("b", {}, "Measured by the developer: "), `"${f.perf.fps_quote}"`,
+        f.perf.fps_url ? [" ", PW.ext(f.perf.fps_url, "commit ->")] : null) : null);
+  }
+
   function renderFindingItem(f, isFix) {
     const catMeta = CAT_LABELS[f.category] || BIAS_LABELS[f.category];
     const anchor = catMeta ? catMeta.anchor : "categories";
@@ -167,8 +216,10 @@
         f.state === "menu_switch" ? h("span", { class: "tag ok" }, "on by default, menu switch (0 pts)") : null,
         f.safety_check ? h("span", { class: "tag bad" }, "game safety check off") : null,
         p.origin_known ? h("span", { class: "tag" }, f.inherited ? "inherited from upstream" : "own code") : null,
-        f.removed_in ? h("span", { class: "tag ok" }, "fixed in " + f.removed_in.slice(0, 8)) : null),
+        f.removed_in ? h("span", { class: "tag ok" }, "fixed in " + f.removed_in.slice(0, 8)) : null,
+        !isFix && ["active", "menu_switch", "opt_in", "upper_limit"].includes(f.state) ? perfBadge(f) : null),
       h("p", {}, f.reason || ""),
+      isFix ? null : perfProof(f),
       f.technical_note ? h("div", { class: "tech-note" }, f.technical_note) : null,
       f.measurement ? h("p", { class: "note" }, h("b", {}, "Measured: "), f.measurement) : null,
       f.audit_note ? h("p", { class: "note" }, f.audit_note) : null,
@@ -437,6 +488,7 @@
   // ---- Left Sticky Wiki Table of Contents
   const tocEntries = [
     ["overview", "1. Overview", null],
+    ["fps-shortcuts", "FPS Shortcuts", p.perf ? `${p.perf.saves_work}/${p.perf.listed}` : null],
     ["score-breakdown", "2. Score Breakdown", `${PW.num1(p.fidelity_score)}`],
     ["menu-bias", "3. Menu Bias", ifAudited(`${PW.num1(p.menu_bias)}/30`)],
     ["deviations", "4. Confirmed Deviations", ifAudited(String(engineFindings.length))],
@@ -464,7 +516,7 @@
       h("div", { class: "wiki-layout" },
         toc,
         h("article", { class: "wiki-main" },
-          wikiHead, breakdown, menuBiasCard, deviationsCard,
+          wikiHead, perfCard, breakdown, menuBiasCard, deviationsCard,
           fixesCard, fairPlayCard, runtimeCard, lineageHistoryCard, correctionsCard))),
     PW.footer());
 })();

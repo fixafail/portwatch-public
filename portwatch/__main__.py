@@ -177,6 +177,15 @@ def cmd_evaluate(args) -> int:
             return failed_run(con, a.report, r.slug, e)
         return True, f"{r.slug}: settled, {a.report.in_menu} of the counted sites have a menu entry"
 
+    def perf(con, r):    # DEC-066: after the groups of all builds are final
+        a = audits[r.slug]
+        try:
+            evaluate.perf_check(con, a, (primary, reviewer), pool, claims)
+        except Exception as e:
+            del audits[r.slug]
+            return failed_run(con, a.report, r.slug, e)
+        return True, f"{r.slug}: FPS question asked"
+
     def store(con, r):
         a = audits[r.slug]
         rep = a.report
@@ -196,7 +205,8 @@ def cmd_evaluate(args) -> int:
                 f"(+{rep.findings_new} new, {rep.findings_fixed} fixed), {rep.held_back} held back, "
                 f"{rep.unresolved} unresolved. Candidates {rep.candidates} (detectors {rep.forensic_signals}, switches {rep.switches}), "
                 f"asked now: triage {rep.triaged}, reviews {rep.reviewed}, second looks {rep.second_looks}; "
-                f"{rep.no_effect_shown} without a shown effect; compared {rep.compared}, {rep.equal_added} added; {rep.in_menu} in a menu; "
+                f"{rep.no_effect_shown} without a shown effect; compared {rep.compared}, {rep.equal_added} added; {rep.in_menu} in a menu "
+                f"({rep.menu_carried} earlier menu answers kept); "
                 f"third check refuted {rep.refuted} of {rep.checked}; quotes rejected {rep.quotes_rejected}, "
                 f"report {rep.report_eval}")
         return True, "\n".join([head] + [f"    {n}" for n in rep.notes])
@@ -210,6 +220,9 @@ def cmd_evaluate(args) -> int:
         failed += _each_build(cfg, done, settle)
         done = [r for r in done if r.slug in audits]
         print(f"equal grouping: {equal.regroup(audits.values())} shortcuts less, because another build has them as one")
+        failed += _each_build(cfg, done, perf)
+        done = [r for r in done if r.slug in audits]
+        print(f"equal FPS answers: {equal.perf(audits.values())} sites take the answer of the same code in another build")
         failed += _each_build(cfg, done, store)
     for role, a in (("triage", triage), ("first audit", primary), ("second audit", reviewer), ("third check", checker)):
         if a and a.finished:

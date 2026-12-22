@@ -236,6 +236,12 @@ def project(con, cfg_repo, repo, corrections, now: datetime, mirrors: Path) -> d
         (rid,)).fetchall()
     computed = compute_fidelity([finding_to_deviation(r) for r in rows])
     items = [_serialize_finding(cfg_repo, r) for r in rows]
+    perf = {r["line_key"]: r for r in con.execute("SELECT * FROM perf WHERE repo_id=?", (rid,))}
+    for row, it in zip(rows, items):     # DEC-066: information only, the score above does not use it
+        p = perf.get(row["line_key"])
+        it["perf"] = {"verdict": p["verdict"], "how": p["how"], "quote": p["quote"], "reason": p["reason"],
+                      "fps_quote": p["fps_quote"] or None, "fps_url": cfg_repo.commit_url(p["fps_sha"]) if p["fps_sha"] else None,
+                      "from_build": p["from_build"]} if p else None
     _link_quotes(cfg_repo, gitrepo.mirror_path(mirrors, repo["slug"]), rows, items)
     by_state = lambda state, pillar=None: [f for f in items if f["state"] == state and pillar in (None, f["pillar"])]
     menu_bias_findings = by_state("active", "menu_bias")
@@ -271,6 +277,9 @@ def project(con, cfg_repo, repo, corrections, now: datetime, mirrors: Path) -> d
     ]
     fps_reports = [{**f, "context": _fps_context(f)} for f in (result or {}).get("fps_reports", [])]
 
+    listed = [*_shortcuts(by_state("active", "engine")), *menu_bias_findings, *_shortcuts(by_state("opt_in")),
+              *_shortcuts(by_state("menu_switch")), *_shortcuts(by_state("upper_limit"))]
+    verdict = lambda f: (f["perf"] or {}).get("verdict") or "not_shown"
     out = {
         "slug": repo["slug"],
         "name": repo["slug"].split("/", 1)[1],
@@ -342,6 +351,13 @@ def project(con, cfg_repo, repo, corrections, now: datetime, mirrors: Path) -> d
         "fair_play": fair_play,
         "visual_issues": visual_issues,
         "fps_reports": fps_reports,
+        # DEC-066: per listed shortcut, whether the code proves that it does less work per frame than the console
+        "perf": {"listed": len(listed), "saves_work": sum(verdict(f) == "saves_work" for f in listed),
+                 "no_saving": sum(verdict(f) == "no_saving" for f in listed),
+                 "measured": sum(bool((f["perf"] or {}).get("fps_quote")) for f in listed if verdict(f) == "saves_work"),
+                 "shortcuts": [{"state": f["state"], "category": f["category"], "path": f["path"], "line": f["line"],
+                                "url": f["url"], "reason": f["reason"], **f["perf"]}
+                               for f in listed if verdict(f) == "saves_work"]} if audit else None,
         "corrections": [
             {"path": o.path, "match": o.match, "verdict": o.verdict,
              "category": o.category, "reason": o.reason}

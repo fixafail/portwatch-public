@@ -7,6 +7,7 @@ would cost points.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from . import verify
@@ -114,6 +115,29 @@ def effect(a: dict, b: dict, shown: str) -> str:
     return ACTIVE if ok else POSSIBLE
 
 
+SAVES_WORK, NO_SAVING, NOT_SHOWN = "saves_work", "no_saving", "not_shown"
+_FPS_NUMBER = re.compile(r"\d[\d.,]*\s*(?:%|fps\b|ms\b|frames?\b)|\bfps\s*[:=]?\s*[+-]?\d", re.I)
+
+
+def perf(a: dict, b: dict, shown: str, message: str) -> dict:
+    """DEC-066: whether a shortcut does less work per frame than the console. It is information, it never
+    changes points. Both audits have to agree and quote the code; otherwise it is not shown. A measured
+    number counts only as a verbatim part of the commit message that contains a frame rate or frame time."""
+    quoted = all(verify.code_quote_in(x["quote"], shown) for x in (a, b))
+    if {a["saves_work"], b["saves_work"]} == {"yes"} and quoted:
+        verdict = SAVES_WORK
+    elif {a["saves_work"], b["saves_work"]} == {"no"} and quoted:
+        verdict = NO_SAVING
+    else:
+        verdict = NOT_SHOWN
+    flat = " ".join((message or "").split())
+    fps = next((q for x in (a, b) if (q := " ".join(x["fps_quote"].split())) and q in flat
+                and _FPS_NUMBER.search(q)), "") if verdict == SAVES_WORK else ""
+    how = a["how"] if verdict == SAVES_WORK and a["how"] == b["how"] else "other" if verdict == SAVES_WORK else "none"
+    return {"perf": verdict, "perf_how": how, "perf_quote": a["quote"] if verdict != NOT_SHOWN else "",
+            "perf_reason": a["reason"] if verdict != NOT_SHOWN else "", "perf_fps": fps}
+
+
 def equal_answer(x: dict, shown: str, is_switch: bool) -> str:
     """An answer without a quote is no answer; for a switch the default of this build must be proven as well."""
     if x["result"] == "unclear" or not verify.code_quote_in(x["quote"], shown):
@@ -138,8 +162,11 @@ def equal(a: str, b: str) -> str:
 
 def menu(a: dict, b: dict, code: str) -> dict | None:
     """DEC-056: the answer that proves a menu entry which switches a counted effect off. One proof is
-    enough: doubt never costs points."""
-    return next((x for x in (a, b) if x["menu"] == "yes" and verify.code_quote_in(x["quote"], code)), None)
+    enough: doubt never costs points. DEC-063: the label of an entry is a claim of the build, so the proof
+    also quotes the code that reads the chosen value, and that is a different place than the entry."""
+    same = lambda x: verify.code_quote_in(x["path_quote"], x["quote"]) or verify.code_quote_in(x["quote"], x["path_quote"])
+    return next((x for x in (a, b) if x["menu"] == "yes" and verify.code_quote_in(x["quote"], code)
+                 and verify.code_quote_in(x.get("path_quote"), code) and not same(x)), None)
 
 
 def off_at_start(a: dict, b: dict, code: str) -> dict | None:

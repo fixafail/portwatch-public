@@ -47,7 +47,7 @@ PATTERNS: list[tuple[str, re.Pattern]] = [(h, re.compile(p, re.I)) for h, p in [
     ("async-pso",   r"\b(?:LARP_COMPILE_ASYNC|DROP_UNBUILT_RT|is_async_geometry|skip_unbuilt|drop_unbuilt)\b"),
     ("driver-drs",  r"\b(?:NvAPI_DRS_|nvprofile)\w*\b"),
     ("mip-bias",    r"\b(?:mip_?lod_?bias|MipLODBias|texture_mip_bias)\b\s*[:=]\s*-\s*[2-9]"),
-    ("default-res", r"(?:console\s*[:=]\s*[\"']series[-_ ]?s[\"']|ASKED_SCALE.*0x3f00_?0000|"
+    ("default-res", r"(?:console\s*[:=]\s*[\"']series[-_ ]?s[\"']|ASKED_SCALE.*0x3f00_?0000|\bseries_?x\s*=>\s*0?\.5f?\b|"
                     r"(?:UpscalerScale|upscaler_scale).*unwrap_or\(\s*0\.5f?\s*\))"),
     ("env-switch",  r"getenv\(|env::var(?:_os)?\(|GetEnvironmentVariable"),
     # a project switch name: quoted (env var / config key) or set in a launch script.
@@ -66,7 +66,7 @@ GATE = ("skip", "disabl", "bypass", "stub", "unimplemented!", "todo!(", "not imp
         "nop", "patch", "poke", "write", "fast_", "class_cone_mul", "host_float", "fmf",
         "larp_compile_async", "is_async_geometry", "unbuilt", "nvapi_drs_", "nvprofile",
         "lod_bias", "lodbias", "mip_bias", "console", "asked_scale", "upscalerscale",
-        "upscaler_scale", "force", "_no_", "_drop_")
+        "upscaler_scale", "seriesx", "series_x", "force", "_no_", "_drop_")
 GATE_HASH = re.compile(r"0x[0-9a-f]{8}")
 
 

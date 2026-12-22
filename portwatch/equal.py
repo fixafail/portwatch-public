@@ -13,7 +13,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from . import ai, evaluate, judge, prefilter, schemas
+from . import ai, evaluate, gitrepo, judge, prefilter, schemas
 from .parallel import AIPool, Claims
 
 _FN = re.compile(r"\bfn\s+(\w+)")
@@ -252,6 +252,68 @@ def run(con, audits: Iterable[evaluate.Audit], adapters: tuple[ai.Adapter, ai.Ad
                         f |= {"category": category, "impact_units": units, "audit_note":
                               f"The same code is filed lower in another port. The lower filing ({category}) counts."}
     return len(asked) + len(back)
+
+
+def perf(audits: Iterable[evaluate.Audit], has=None) -> int:
+    """DEC-066: the same code gets the same answer about saved work in every build. If both audits prove a saving
+    for a line in one build, it holds for the same line in another build whose source contains the quoted code
+    too. If both audits prove a saving in one build and both prove none in another, it stays open everywhere.
+    A shortcut is one answer: the result covers all its sites. `has(audit, quote)` looks in the source of a build.
+    Returns how many sites changed."""
+    has = has or (lambda a, q: gitrepo.contains(a.mirror, a.repo["head_sha"], q))
+    seen: dict[tuple[str, str], bool] = {}
+    flat = lambda t: " ".join((t or "").split())
+    audits = sorted(audits, key=lambda a: a.slug)
+    sites: dict[str, list[tuple[evaluate.Audit, str]]] = {}
+    for a in audits:
+        for k, f in sorted(a.found.items()):
+            if f.get("perf"):
+                sites.setdefault(flat(f["line_text"]), []).append((a, k))
+
+    def members(a: evaluate.Audit, k: str) -> list[str]:
+        g = a.found[k].get("group_key")
+        return [m for m, f in a.found.items() if f.get("perf") and g and f.get("group_key") == g] or [k]
+
+    changed, locked = 0, set()
+    for xs in sites.values():
+        if {a.found[k]["perf"] for a, k in xs} >= {judge.SAVES_WORK, judge.NO_SAVING}:
+            for a, k in xs:
+                for m in members(a, k):
+                    locked.add((a.slug, m))
+                    if a.found[m]["perf"] != judge.NOT_SHOWN:
+                        changed += 1
+                        a.found[m] |= {"perf": judge.NOT_SHOWN, "perf_how": "none", "perf_quote": "", "perf_reason": "",
+                                       "perf_fps": "", "perf_sha": None, "perf_from": None}
+    more = True
+    while more:     # a shortcut that took a proof can pass it on through its other lines
+        more = False
+        for xs in sites.values():
+            proofs = [(a, k) for a, k in xs if a.found[k]["perf"] == judge.SAVES_WORK and (a.slug, k) not in locked]
+            if not proofs:
+                continue
+            proofs.sort(key=lambda p: (bool(p[0].found[p[1]]["perf_from"]), p[0].slug))
+            for a, k in xs:
+                if a.found[k]["perf"] != judge.NOT_SHOWN or (a.slug, k) in locked:
+                    continue
+                for src_a, src_k in proofs:     # the first proof whose quoted code this build contains too
+                    quote = src_a.found[src_k]["perf_quote"]
+                    if (a.slug, quote) not in seen:
+                        seen[a.slug, quote] = "\n" not in quote.strip() and has(a, quote)
+                    if seen[a.slug, quote]:
+                        break
+                else:
+                    continue
+                src = src_a.found[src_k]
+                origin = src["perf_from"] or src_a.slug
+                for m in members(a, k):
+                    if a.found[m]["perf"] == judge.SAVES_WORK or (a.slug, m) in locked:
+                        continue
+                    changed += 1
+                    more = True
+                    a.found[m] |= {"perf": judge.SAVES_WORK, "perf_how": src["perf_how"], "perf_quote": quote,
+                                   "perf_reason": src["perf_reason"], "perf_fps": "", "perf_sha": None,
+                                   "perf_from": None if origin == a.slug else origin}
+    return changed
 
 
 def regroup(audits: Iterable[evaluate.Audit]) -> int:

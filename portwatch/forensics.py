@@ -100,7 +100,8 @@ _LINE_RULES: list[tuple[str, re.Pattern | None, re.Pattern, bool]] = [
      re.compile(r"(?:console|profile)[\"']?\s*(?:[:=]|,)\s*(?:[\"']?series[-_ ]?s\b|ConsoleProfile::SeriesS)|"
                 r"[\"']console[\"']\s*:\s*\(\s*[\"']Series S[\"']|\bdefault\b.*\bSeriesS\b", re.I), True),
     ("default_scale", _UPSCALE_PATH,
-     re.compile(r"ASKED_SCALE.*0x3[fF]00_?0000|(?:upscaler_?scale|render_?scale|upscaler_mode)[\"']?.*"
+     re.compile(r"ASKED_SCALE.*0x3[fF]00_?0000|\bSeries_?X\s*=>\s*0?\.5f?\b|"  # DEC-063: default per console
+                r"(?:upscaler_?scale|render_?scale|upscaler_mode)[\"']?.*"
                 r"(?:unwrap_or\(\s*0\.5f?\s*\)|[:=,]\s*[\"']?0?\.5f?\b|[\"'](?:ultra_)?performance[\"'])", re.I), True),
     ("default_framegen", _SETTINGS_PATH,
      re.compile(r"frame_?gen(?:eration)?[\"']?\s*[:=,]\s*(?:true\b|[\"']?[2-4]x\b|[\"']on[\"']|FrameGen::X[2-4]|2\b)", re.I), True),
@@ -119,7 +120,7 @@ _GATE = ("compile_async", "pipeline_wait_ms", "pipeline_drop_ms", "pipeline_skip
          "_float", "legacy_mul", "flm3", "flm_fmad", "fmad_contract", "fma_split", "strict_fp", "fast_", "fastfp", "class_cone_mul", "fmf", "_precise", "\"precise", "'precise", "shadow_atlas",
          "lod_bias", "lodbias", "mip_bias", "fn ", "clamped", "rt_ultra", "soft_shadows", "locked", "forced",
          "lowered", "reset", "nvapi_drs", "nvprofile", "scene_plane", "overlay_plane", "scene plane",
-         "spotmeter_", "patch_game_rva", "patch_title_bytes", "poke", "console", "profile", "seriess",
+         "spotmeter_", "patch_game_rva", "patch_title_bytes", "poke", "console", "profile", "seriess", "seriesx", "series_x",
          "asked_scale", "upscaler", "render_scale", "renderscale", "framegen", "frame_gen", "_shadows",
          "sharpening", "_sharp")
 

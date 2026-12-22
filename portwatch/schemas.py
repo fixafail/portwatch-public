@@ -52,7 +52,19 @@ MENU = obj({"items": {"type": "array", "items": obj({
     "id": {"type": "string"},
     "menu": {"type": "string", "enum": ["yes", "no"]},
     "quote": {"type": "string"},                    # the menu entry
+    "path_quote": {"type": "string"},               # where the chosen value is read (DEC-063)
     "default": {"type": "string", "enum": ["on", "off"]},   # off: the build itself switches the effect off
+    "default_quote": {"type": "string"},
+    "reason": {"type": "string"},
+    "needs": {"type": "array", "items": {"type": "string"}},
+})}})
+
+# DEC-064: the menu check before DEC-063, kept only to find its stored answers
+MENU_V1 = obj({"items": {"type": "array", "items": obj({
+    "id": {"type": "string"},
+    "menu": {"type": "string", "enum": ["yes", "no"]},
+    "quote": {"type": "string"},
+    "default": {"type": "string", "enum": ["on", "off"]},
     "default_quote": {"type": "string"},
     "reason": {"type": "string"},
     "needs": {"type": "array", "items": {"type": "string"}},
@@ -63,6 +75,16 @@ EFFECT = obj({"items": {"type": "array", "items": obj({
     "effect": {"type": "string", "enum": ["shown", "not_shown"]},
     "default_proof": {"type": "string", "enum": ["fits", "wrong", "none"]},
     "quote": {"type": "string"},                    # verbatim code that decides the effect
+    "reason": {"type": "string"},
+})}})
+
+PERF = obj({"items": {"type": "array", "items": obj({     # DEC-066: information only, never points
+    "id": {"type": "string"},
+    "saves_work": {"type": "string", "enum": ["yes", "no", "unclear"]},
+    "how": {"type": "string", "enum": ["skips_work", "lower_resolution", "fewer_samples", "lower_detail",
+                                       "cheaper_math", "less_cpu_work", "other", "none"]},
+    "quote": {"type": "string"},                    # verbatim code that leaves the work out or keeps it
+    "fps_quote": {"type": "string"},                # a measured number from the commit message, or empty
     "reason": {"type": "string"},
 })}})
 

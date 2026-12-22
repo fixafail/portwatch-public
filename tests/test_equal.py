@@ -153,6 +153,53 @@ class TestRules(unittest.TestCase):
         self.assertEqual(prefilter.setters(texts, set()), {})
 
 
+class TestPerfEqual(unittest.TestCase):
+    """DEC-066: the same code gets the same answer about saved work in every build."""
+
+    def build(self, slug, verdict, shown="if skip_glass() { return; }", group=None, more=None):
+        from types import SimpleNamespace
+        f = lambda v: {"line_text": "  if skip_glass() { return; }", "group_key": group, "perf": v, "perf_from": None,
+                       "perf_how": "skips_work" if v == judge.SAVES_WORK else "none", "perf_reason": "The pass is skipped.",
+                       "perf_quote": "if skip_glass() { return; }" if v != judge.NOT_SHOWN else "", "perf_fps": "", "perf_sha": None}
+        found = {"k1": f(verdict), **({"k2": {**f(verdict), "line_text": "other_site();"}} if more else {})}
+        return SimpleNamespace(slug=slug, found=found, material={"k1": SimpleNamespace(shown=shown)})
+
+    @staticmethod
+    def has(a, quote):
+        return quote in a.material["k1"].shown
+
+    def test_a_proof_holds_for_the_same_code_and_its_whole_shortcut(self):
+        a, b = self.build("a/one", judge.SAVES_WORK), self.build("b/two", judge.NOT_SHOWN, group="g", more=True)
+        self.assertEqual(equal.perf([a, b], self.has), 2)
+        self.assertEqual({f["perf"] for f in b.found.values()}, {judge.SAVES_WORK})
+        self.assertEqual(b.found["k2"]["perf_from"], "a/one")
+
+    def test_a_taken_proof_passes_on_through_the_other_lines_of_a_shortcut(self):
+        a, b = self.build("a/one", judge.SAVES_WORK), self.build("b/two", judge.NOT_SHOWN, group="g", more=True)
+        c = self.build("c/three", judge.NOT_SHOWN)
+        c.found["k1"]["line_text"] = "other_site();"     # only the second line of b's shortcut is in c
+        equal.perf([a, b, c], self.has)
+        self.assertEqual((c.found["k1"]["perf"], c.found["k1"]["perf_from"]), (judge.SAVES_WORK, "a/one"))
+
+    def test_each_proof_is_tried_until_one_quote_is_in_the_build(self):
+        a, b = self.build("a/one", judge.SAVES_WORK), self.build("b/two", judge.SAVES_WORK)
+        a.found["k1"]["perf_quote"] = "only_in_a();"
+        c = self.build("c/three", judge.NOT_SHOWN)
+        equal.perf([a, b, c], self.has)
+        self.assertEqual((c.found["k1"]["perf"], c.found["k1"]["perf_from"]), (judge.SAVES_WORK, "b/two"))
+
+    def test_no_proof_where_the_quoted_code_is_not_shown(self):
+        a, b = self.build("a/one", judge.SAVES_WORK), self.build("b/two", judge.NOT_SHOWN, shown="something else")
+        self.assertEqual(equal.perf([a, b], self.has), 0)
+        self.assertEqual(b.found["k1"]["perf"], judge.NOT_SHOWN)
+
+    def test_opposite_proofs_leave_it_open_everywhere(self):
+        a, b, c = (self.build("a/one", judge.SAVES_WORK), self.build("b/two", judge.NO_SAVING),
+                   self.build("c/three", judge.NOT_SHOWN))
+        equal.perf([a, b, c], self.has)
+        self.assertEqual([x.found["k1"]["perf"] for x in (a, b, c)], [judge.NOT_SHOWN] * 3)
+
+
 class TestOtherWays(EqualFixture):
     """DEC-056"""
 
@@ -200,13 +247,17 @@ class TestOtherWays(EqualFixture):
     def test_menu_entry_found_later_costs_nothing(self):
         commit(self.origin_of(1), "launcher/settings.rs", 'checkbox("Skip the bake", &mut cfg, "P1_SKIP_BAKE");\n')
         self.run_cli(cli.cmd_crawl)
-        a, rows, scores = self.audit([{}, {}, {}], menu={"menu": "yes", "quote": 'checkbox("Skip the bake"'})
+        a, rows, scores = self.audit([{}, {}, {}], menu={"menu": "yes", "quote": 'checkbox("Skip the bake"',
+                                                              "path_quote": 'getenv("P1_SKIP_BAKE")'})
         self.assertEqual(([r[1] for r in rows], scores[1]), (["active", "menu_switch", "active"], 100.0))
+        # DEC-063: without the place that reads the value, the entry is only a claim
+        a, rows, scores = self.audit([{}, {}, {}], menu={"menu": "yes", "quote": 'checkbox("Skip the bake"'})
+        self.assertEqual([r[1] for r in rows], ["active", "active", "active"])
 
     def test_menu_entry_under_another_name_is_searched_again(self):
         commit(self.origin_of(1), "launcher/registry.rs", 'choice("Startup movies", "movies_mode", ["all", "off"]);\n')
         self.run_cli(cli.cmd_crawl)
-        entry = {"menu": "yes", "quote": 'choice("Startup movies"'}
+        entry = {"menu": "yes", "quote": 'choice("Startup movies"', "path_quote": 'getenv("P1_SKIP_BAKE")'}
         a, rows, _ = self.audit([{}, {}, {}], menu=lambda b: entry if "Startup movies" in b else {"needs": ["movies_mode"]})
         self.assertEqual([r[1] for r in rows], ["active", "menu_switch", "active"])
 
@@ -214,7 +265,8 @@ class TestOtherWays(EqualFixture):
         commit(self.origin_of(1), "launcher/settings.rs", 'checkbox("Skip the bake", &mut cfg, "P1_SKIP_BAKE");\n')
         self.write(1, HACK.replace("LARP", "P1") + "  let build = 1; if (lamp_off) return; // HACK: skip lamp draw\n")
         self.run_cli(cli.cmd_crawl)
-        a, rows, _ = self.audit([{}, {}, {}], menu={"menu": "yes", "quote": 'checkbox("Skip the bake"'})
+        a, rows, _ = self.audit([{}, {}, {}], menu={"menu": "yes", "quote": 'checkbox("Skip the bake"',
+                                                    "path_quote": 'getenv("P1_SKIP_BAKE")'})
         self.assertEqual({r[1] for r in rows if r[0] == "test/build1"}, {"menu_switch"})
 
     def test_switch_that_the_build_turns_off_itself_costs_nothing(self):

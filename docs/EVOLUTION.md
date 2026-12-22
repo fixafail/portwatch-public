@@ -54,7 +54,7 @@ The two directions differ because the builds have different sizes.
 - **Quality.** More unique code does not make a build faster, more stable, or closer to the console.
   Rewritten or moved code counts as well. For deviations from the console see the
   [ranking](index.html) and the [rules](methodology.html).
-- **Performance.** Portwatch reads source code. It does not run or measure the builds.
+- **Performance.** Fidelity Watch reads source code. It does not run or measure the builds.
 
 ## 6. How it is measured {#method}
 

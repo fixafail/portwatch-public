@@ -152,7 +152,7 @@
     const hw = shortHw(bestEntry.hardware);
     const range = min !== max ? `${min}-${max}` : String(max);
     const label = `${range} FPS` + (hw ? ` (${hw})` : "");
-    return h("span", { class: "tag", title: "Self-reported gameplay FPS (info only, not measured by Portwatch)" }, label);
+    return h("span", { class: "tag", title: "Self-reported gameplay FPS (info only, not measured by Fidelity Watch)" }, label);
   }
 
   function biasTag(bias) {

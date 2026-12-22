@@ -1,11 +1,11 @@
-# Portwatch Fidelity Glossary & Methodology
+# Fidelity Watch Glossary & Methodology
 
-Portwatch reads the public source code of GTA VI PC builds and lists where they deviate from the
+Fidelity Watch reads the public source code of GTA VI PC builds and lists where they deviate from the
 retail Xbox Series X version in rendering, shader precision, and engine behaviour. The build with
 the fewest confirmed deviations ranks first. Every counted finding links to the exact file, line,
 and commit.
 
-It is a source code audit. Portwatch does not run any build, so it does not measure image quality,
+It is a source code audit. Fidelity Watch does not run any build, so it does not measure image quality,
 frame rate, or stability. A high score means that few deviations were confirmed in the code. It is
 no proof that none exist (see [Limits](#limits)).
 
@@ -164,7 +164,7 @@ cheaper math. Less work per frame is what can raise the frame rate.
   the work out. A program checks every quote against the source. If one audit doubts it, it is not shown.
 - Code cannot show by how much the frame rate rises. A number appears only where the developer reported a
   measured frame rate or frame time in the commit that added the code. It is quoted word for word with a
-  link to that commit. Portwatch never runs a build and measures nothing itself.
+  link to that commit. Fidelity Watch never runs a build and measures nothing itself.
 - One shortcut with several code sites is asked once.
 - Equal code gets the same answer in every build. If both audits prove a saving for a line in one build, it
   holds for the same line in another build whose source contains the quoted code too, and the page names
@@ -243,7 +243,7 @@ cheaper math. Less work per frame is what can raise the frame rate.
   [How it works](how-it-works.html#release).
 - **Fixes:** a deviation is listed as fixed only if the confirmed code is gone from the whole source.
   Renamed files, edited lines, changed verdicts, and corrections are not counted as fixes.
-- **`precise` in replacement shaders:** builds share many replacement shader files. Portwatch counts
+- **`precise` in replacement shaders:** builds share many replacement shader files. Fidelity Watch counts
   `precise` in each file and compares it with the same file in the other listed builds. The numbers
   and the compiler option for strict math (`-Gis`) are given to both audits and printed in the report.
 - **Engineering notes:** improvements that a project describes in its README, releases, or commits are
@@ -257,7 +257,7 @@ cheaper math. Less work per frame is what can raise the frame rate.
 
 ### Conflict of interest {#operator}
 
-Portwatch is operated by the developer of **Legend**, which is one of the ranked builds. To keep this
+Fidelity Watch is operated by the developer of **Legend**, which is one of the ranked builds. To keep this
 visible and to limit its influence:
 
 - Legend is marked as the site operator's build on the start page and on its report.
@@ -265,7 +265,7 @@ visible and to limit its influence:
 - Manual corrections are disabled for it in the code, so its result cannot be edited by hand.
 - If it has the same score as another build, it is listed after that build.
 
-These rules do not make Portwatch a neutral third party. The source of every counted finding is
+These rules do not make Fidelity Watch a neutral third party. The source of every counted finding is
 linked so that anyone can check the result for themselves.
 
 ### Dispute a finding {#dispute}
@@ -276,7 +276,7 @@ operator's own build the audit rules themselves have to be corrected, for all bu
 
 ## 6. Lineage, Mirrors & Availability {#lineage}
 
-- **Lineage (info only):** For forks with a configured upstream, Portwatch computes own commits,
+- **Lineage (info only):** For forks with a configured upstream, Fidelity Watch computes own commits,
   lines changed, merges, cherry-picked/shared commits (via `git patch-id --stable`), and how far
   behind upstream the build sits. Lineage never changes the Fidelity Score.
 - **Near-copies (mirrors):** A fork with fewer than 10 own commits and a Fidelity Score no higher
@@ -289,7 +289,7 @@ operator's own build the audit rules themselves have to be corrected, for all bu
 
 ## 7. Security & Limits {#limits}
 
-Portwatch reads **public source text only** from bare git mirrors. It never builds or executes
+Fidelity Watch reads **public source text only** from bare git mirrors. It never builds or executes
 code from tracked repositories, never downloads executables, and never hosts or links game files,
 keys, or copyrighted artwork. Every step and the public source code are on
 [How it works](how-it-works.html).

@@ -118,7 +118,7 @@ const PW = {
 
   operatorTag(p) {
     return p.operator_build ? PW.h("a", { class: "tag warn", href: "methodology.html#operator",
-      title: "The developer of this build also operates Portwatch" }, "site operator's build") : null;
+      title: "The developer of this build also operates Fidelity Watch" }, "site operator's build") : null;
   },
 
   fidelityBar(p) {
@@ -141,8 +141,7 @@ const PW = {
     const contact = d.site && d.site.contact;
     return PW.h("header", { class: "top" }, PW.h("div", { class: "wrap" },
       PW.h("a", { class: "brand", href: "index.html" },
-        PW.h("span", {}, "PORT", PW.h("b", {}, "WATCH")),
-        PW.h("span", { class: "brand-sub" }, "FIDELITY")),
+        PW.h("span", {}, "FIDELITY ", PW.h("b", {}, "WATCH"))),
       PW.h("nav", { class: "nav" },
         PW.h("a", { href: "index.html", class: active === "ranking" ? "on" : "" }, "Fidelity Index"),
         PW.h("a", { href: "methodology.html", class: active === "method" ? "on" : "" }, "Glossary & Rules"),

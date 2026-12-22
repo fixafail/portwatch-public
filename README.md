@@ -1,10 +1,11 @@
-# Portwatch: Console Fidelity Index
+# Fidelity Watch: Console Fidelity Index
 
-Portwatch reads the public source code of GTA VI PC builds and lists where they deviate from the retail
+Fidelity Watch reads the public source code of GTA VI PC builds and lists where they deviate from the retail
 Xbox Series X version in rendering, shader precision, and engine behaviour. The results are published at
-[portwatch.fixafail.dev](https://portwatch.fixafail.dev).
+[portwatch.fixafail.dev](https://portwatch.fixafail.dev). The project was first called Portwatch; the
+address, this repository, and the code package `portwatch` keep that name.
 
-**Conflict of interest:** Portwatch is operated by the developer of **Legend**, one of the ranked builds.
+**Conflict of interest:** Fidelity Watch is operated by the developer of **Legend**, one of the ranked builds.
 Legend passes the same audit, is marked as the operator's build, and cannot be corrected by hand.
 See [How it works](docs/HOW_IT_WORKS.md) and the [rules](docs/METHODOLOGY.md).
 
@@ -24,13 +25,13 @@ without seeing each other's answer. A deviation costs points only if both confir
 that proves it. A third system then tries to refute each finding and can only clear it. Disagreement
 costs nothing and is shown.
 
-Portwatch never builds or runs code of the tracked projects. It does not measure image quality, frame
+Fidelity Watch never builds or runs code of the tracked projects. It does not measure image quality, frame
 rate, or stability.
 
 ## Run it yourself
 
 You need Python 3.11 or newer (no packages), Git, and the `claude`, `codex`, and `agy` (Antigravity)
-command line tools with your own accounts. Portwatch passes its restrictions as options of each call and
+command line tools with your own accounts. Fidelity Watch passes its restrictions as options of each call and
 does not change the settings of these tools.
 
 ```

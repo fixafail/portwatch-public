@@ -191,7 +191,7 @@ class TestExportV2(EvalFixture):
             text = (built / page).read_text(encoding="utf-8")
             for leftover in ("SOURCE_URL", "<!--", "]("):
                 self.assertNotIn(leftover, text, page)
-        self.assertIn("Portwatch Fidelity Glossary", (built / "methodology.html").read_text(encoding="utf-8"))
+        self.assertIn("Fidelity Watch Glossary", (built / "methodology.html").read_text(encoding="utf-8"))
         json.loads((built / "data" / "projects.json").read_text(encoding="utf-8"))
 
 

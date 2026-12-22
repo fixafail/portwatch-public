@@ -1,14 +1,15 @@
-# How Portwatch Works
+# How Fidelity Watch Works
 
-Portwatch compares the public source code of GTA VI PC builds with the retail Xbox Series X version.
+Fidelity Watch compares the public source code of GTA VI PC builds with the retail Xbox Series X version.
 This page shows each step of an audit, who runs the project, and how you can check a result yourself.
 
-The code behind this site is public: [the Portwatch source on GitHub](SOURCE_URL).
+The code behind this site is public: [the Fidelity Watch source on GitHub](SOURCE_URL).
+The project was first called Portwatch, so the repository and the code still use that name.
 The scoring rules are on the [Glossary & Rules](methodology.html) page.
 
 ## 1. One audit, step by step {#steps}
 
-1. **Copy the source.** Portwatch copies the public Git repository of a build. The code is only read as
+1. **Copy the source.** Fidelity Watch copies the public Git repository of a build. The code is only read as
    text. It is never built or started.
 2. **Run the same checklist.** A program searches every build for the same 23 mechanisms, for example
    draws that are left out while a shader compiles. The result of each entry is printed in the report.
@@ -71,9 +72,9 @@ share some of its mistakes. This is one reason for the third check by another ve
 - They make mistakes. Several systems can also make the same mistake, which is why every finding links to
   its source.
 
-## 4. Who runs Portwatch {#who}
+## 4. Who runs Fidelity Watch {#who}
 
-Portwatch is operated by the developer of **Legend**, one of the ranked builds. That is a conflict of
+Fidelity Watch is operated by the developer of **Legend**, one of the ranked builds. That is a conflict of
 interest, and these rules limit it:
 
 - Legend passes the same checklist, questions, and formula as every other build.
@@ -105,12 +106,12 @@ findings can differ between two runs.
 
 The public repository is a copy of the working repository. Access data and
 configuration of the server, the older history, the internal work log, old example screenshots, and
-private files that do not belong to Portwatch are left out. Nobody
+private files that do not belong to Fidelity Watch are left out. Nobody
 can verify from outside that the site runs exactly this code. The findings can be verified without it, because the code they refer to is public.
 
 ## 6. What a score does not tell you {#limits}
 
-- Portwatch does not play the builds. It does not measure image quality, frame rate, or stability.
+- Fidelity Watch does not play the builds. It does not measure image quality, frame rate, or stability.
 - A high score means that few deviations were confirmed. It is no proof that none exist.
 - The rules are public, so a project could rename code to avoid them.
 - The original Series X source is not public. The reference is what the code of the builds shows.

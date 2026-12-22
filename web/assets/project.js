@@ -12,7 +12,7 @@
       h("p", { class: "card section" }, "Unknown build. ", h("a", { href: "index.html" }, "Back to Fidelity Index"))), PW.footer());
     return;
   }
-  document.title = `${p.name} Fidelity Report | Portwatch`;
+  document.title = `${p.name} Fidelity Report | Fidelity Watch`;
   PW.describe(data.site && data.site.domain, "project.html?p=" + encodeURIComponent(p.slug), document.title,
     `${p.name} by ${p.owner}: Console Fidelity report of this GTA VI PC build. ${p.summary || ""}`);
 
@@ -73,7 +73,7 @@
         p.mirror_of ? h("span", { class: "tag" }, "mirror of " + p.mirror_of) : null),
       p.summary ? h("p", {}, p.summary) : h("p", { class: "empty" }, "This build has no complete audit yet. It has no score and no rank."),
       p.audit_status === "outdated" ? h("p", { class: "note" }, "A newer commit exists that is not audited yet. Everything on this page refers to the audited commit shown on the right.") : null,
-      p.operator_build ? h("p", { class: "note" }, h("b", {}, "Disclosure: "), "the developer of this build also operates Portwatch. It passes the same automatic audit as every other build, and manual corrections are disabled for it. ",
+      p.operator_build ? h("p", { class: "note" }, h("b", {}, "Disclosure: "), "the developer of this build also operates Fidelity Watch. It passes the same automatic audit as every other build, and manual corrections are disabled for it. ",
         h("a", { href: "methodology.html#operator" }, "Details ->")) : null,
       p.not_audited ? h("p", { class: "note" }, h("b", {}, "Audited part: "), p.not_audited.reason, " Not audited: ",
         h("span", { class: "mono" }, p.not_audited.folders.join(", ")), ". ",
@@ -348,7 +348,7 @@
   const fairPlayCard = card("fair-play", `6. Engineering Notes by the Project (${ifAudited(fairPlay.length)})`,
     fairPlay.length
       ? [
-          h("p", { class: "note" }, "Improvements the project describes in its own README, releases, or commits. The quotes are checked, the effect is not verified by Portwatch."),
+          h("p", { class: "note" }, "Improvements the project describes in its own README, releases, or commits. The quotes are checked, the effect is not verified by Fidelity Watch."),
           ...fairPlay.map(fp => h("div", { class: "item" },
             h("div", { class: "meta" },
               h("span", { class: "tag ok" }, AREA_FP[fp.area] || fp.area),

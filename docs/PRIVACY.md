@@ -4,7 +4,7 @@ What happens with data when you open this website. Questions: use the Fluxer lin
 
 ## Opening a page {#visit}
 
-The website is delivered through Cloudflare and comes from a server run by the operator of Portwatch. Both
+The website is delivered through Cloudflare and comes from a server run by the operator of Fidelity Watch. Both
 process your IP address, because a page cannot be delivered without it.
 
 The server writes a log with the time, the requested address, the browser identification, and the connecting

@@ -118,14 +118,14 @@ def md_to_html(md: str) -> str:
 
 DOC_PAGES = (  # source in docs/, page, menu key, title, description
     ("METHODOLOGY.md", "methodology.html", "method", "Fidelity Glossary & Methodology",
-     "How Portwatch audits Console Fidelity: P1 to P5 engine deviation budgets, Out-of-the-Box Menu Bias B1 to B5, "
+     "How Fidelity Watch audits Console Fidelity: P1 to P5 engine deviation budgets, Out-of-the-Box Menu Bias B1 to B5, "
      "the checklist, two separate audits, conflict of interest, and limits."),
     ("HOW_IT_WORKS.md", "how-it-works.html", "how", "How It Works",
-     "Every step of a Portwatch audit, who runs the project, and how to check a result with the public source code."),
+     "Every step of a Fidelity Watch audit, who runs the project, and how to check a result with the public source code."),
     ("EVOLUTION.md", "code-evolution.html", "evolution", "Code Evolution",
      "How much code the listed GTA VI PC builds share and how much each has of its own. No influence on the score."),
     ("PRIVACY.md", "privacy.html", "privacy", "Privacy",
-     "What happens with data when you open Portwatch, and how to allow or decline Google Analytics."),
+     "What happens with data when you open Fidelity Watch, and how to allow or decline Google Analytics."),
 )
 
 
@@ -216,7 +216,7 @@ def _for_search_engines(site_dir: Path, data: dict) -> None:
         # one file serves all build reports: its script sets the canonical address of the build shown
         head = "" if page.name == "project.html" else f'  <link rel="canonical" href="{url}">\n'
         head += "".join(f'  <meta property="og:{k}" content="{v}">\n' for k, v in (
-            ("type", "website"), ("site_name", "Portwatch"), ("title", title), ("description", words), ("url", url)))
+            ("type", "website"), ("site_name", "Fidelity Watch"), ("title", title), ("description", words), ("url", url)))
         page.write_text(text.replace("</head>", head + "</head>", 1), encoding="utf-8")
     entries = "".join(f"  <url><loc>{html.escape(root + path)}</loc>" + (f"<lastmod>{day}</lastmod>" if day else "")
                       + "</url>\n" for path, day in pages)

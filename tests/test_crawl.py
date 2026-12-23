@@ -114,16 +114,37 @@ class TestSafety(CrawlFixture):
 
 
 class TestConfig(unittest.TestCase):
-    def test_real_config_loads_frontier_models(self):
+    def test_real_config_sets_model_and_effort_for_every_role(self):
+        # ANF-20: no model name is fixed here, so a switch in config.toml does not break this test
         cfg = load()
-        self.assertEqual(cfg.ai.model_for("triage"), "claude-sonnet-5-5")
-        self.assertEqual(cfg.ai.effort_for("triage"), "low")
-        self.assertEqual(cfg.ai.model_for("primary"), "claude-opus-5-5")
-        self.assertEqual(cfg.ai.effort_for("primary"), "high")
-        self.assertEqual(cfg.ai.model_for("reviewer"), "gpt-6.3-astra")
-        self.assertEqual(cfg.ai.effort_for("reviewer"), "high")
+        for role in ("triage", "primary", "reviewer", "checker"):
+            self.assertTrue(cfg.ai.model_for(role), role)
+            self.assertTrue(cfg.ai.effort_for(role), role)
         self.assertEqual(len({cfg.ai.adapter_for(r) for r in ("primary", "reviewer", "checker")}), 3)
-        self.assertEqual(cfg.ai.model_for("checker"), "gemini-4-hydrogen-high")
+
+    def test_role_values_win_over_cli_values(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "c.toml"
+            p.write_text('[ai]\ntriage = "claude"\n[ai.models]\nclaude = "m-cli"\ntriage = "m-role"\n'
+                         '[ai.efforts]\nclaude = "medium"\ntriage = "low"\n', encoding="utf-8")
+            ai = load(p).ai
+        self.assertEqual((ai.model_for("triage"), ai.effort_for("triage")), ("m-role", "low"))
+        self.assertEqual((ai.model_for("primary"), ai.effort_for("primary")), ("m-cli", "medium"))
+        self.assertIsNone(ai.model_for("reviewer"))
+
+    def test_anf20_unknown_ai_name_stops_at_load(self):
+        from portwatch import ai
+        from portwatch.config import ADAPTER_EFFORTS
+        self.assertEqual(set(ADAPTER_EFFORTS), set(ai.ADAPTERS))
+        real = (Path(__file__).resolve().parent.parent / "config.toml").read_text(encoding="utf-8")
+        for line, bad in (('primary  = "claude"', 'primary  = "claud"'),
+                          ('triage   = "claude"', 'triage   = "sonnet"'),
+                          ('checker  = "antigravity"', 'checker  = "gemini"')):
+            self.assertEqual(real.count(line), 1, line)
+            with tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / "config.toml").write_text(real.replace(line, bad), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "unknown AI", msg=bad):
+                    load(Path(tmp) / "config.toml")
 
     def test_three_different_ais_are_required_and_a_typo_is_an_error(self):
         real = (Path(__file__).resolve().parent.parent / "config.toml").read_text(encoding="utf-8")

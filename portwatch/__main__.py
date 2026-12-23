@@ -259,6 +259,8 @@ def cmd_build(args) -> int:
     out = export.write(data, cfg.data_dir / "out")
     path = site.build(out, cfg.data_dir / "site")
     print(f"site built: {path} ({len(data['projects'])} projects)")
+    for note in site.model_notes(cfg.ai):
+        print(note)
     return 0
 
 
@@ -272,11 +274,13 @@ def cmd_upload(args) -> int:
 
 
 def cmd_review(args) -> int:
-    from . import release
+    from . import release, site
     cfg = load()
     path = cfg.data_dir / "portwatch.db"
     con = db.connect(path) if path.exists() else None
     print(release.review(cfg.data_dir, con))
+    for note in site.model_notes(cfg.ai):
+        print(note)
     return 0
 
 

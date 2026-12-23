@@ -191,6 +191,9 @@ def load(path: Path | None = None) -> Config:
         efforts=efforts,
         timeout=int(a.get("timeout", 600)),
     )
+    for role in sorted(AI_ROLES):  # ANF-20: a typo stops here, before the first paid call
+        if (name := getattr(aicfg, role)) is not None and name not in ADAPTER_EFFORTS:
+            raise ValueError(f"ai.{role}: unknown AI {name!r}, use one of {sorted(ADAPTER_EFFORTS)}")
     for key, level in efforts.items():
         if key in ADAPTER_EFFORTS:
             allowed = ADAPTER_EFFORTS[key]

@@ -72,6 +72,16 @@ class TestHowItWorks(unittest.TestCase):
         for role in ("primary", "reviewer", "checker"):
             self.assertIn(f"`{ai.model_for(role)}`", self.TEXT)
 
+    def test_anf20_build_and_review_note_a_model_the_page_does_not_name(self):
+        ai = AiCfg(models={"primary": "m-a", "reviewer": "m-b"})
+        with tempfile.TemporaryDirectory() as d:
+            doc = Path(d) / "HOW_IT_WORKS.md"
+            doc.write_text("Claude (`m-a`) audits first.", encoding="utf-8")
+            notes = site.model_notes(ai, doc)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("reviewer model 'm-b'", notes[0])
+        self.assertEqual(site.model_notes(load().ai), [])
+
 
 class TestExportV2(EvalFixture):
     def config(self, repos=None, **kw):

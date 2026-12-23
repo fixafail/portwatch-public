@@ -26,6 +26,22 @@ contact = "https://fluxer.fixafail.dev/"   # "Submit a build / dispute a finding
 
 [ai]
 # claude | codex | antigravity  (tools are always disabled, DEC-011)
+#
+# Switching an AI (ANF-20). Each role names one installed CLI. This file only chooses which CLI,
+# model and effort the bot calls; it changes nothing in the settings of the CLIs themselves.
+# - A name the bot does not know stops it when the config loads, before the first paid call.
+# - primary, reviewer and checker must be three different CLIs (two separate audits plus a third
+#   check, DEC-047); triage may share one.
+# - [ai.models] and [ai.efforts] go to that CLI as written: use names the CLI accepts. Efforts:
+#   claude and antigravity low | medium | high | xhigh | max, codex the same plus ultra.
+# What a switch costs: every cached answer is stored with its CLI, model and effort. After a change
+# of one role, the next evaluate asks every question of that role again, for every build, once.
+# That costs about what that role costs on a first run of all builds; the "AI use" lines at the end
+# of every evaluate run show calls and cost per role. Scores can change with the new answers, so
+# read the review before you approve it.
+# After a change of primary, reviewer or checker, also update docs/HOW_IT_WORKS.md (steps 4, 7, 8)
+# and the vendor names in docs/METHODOLOGY.md: build and review print a note while HOW_IT_WORKS.md
+# does not name a configured model.
 triage   = "claude"   # pre-sort (together with the reviewer: a line is dropped only if both drop it)
 primary  = "claude"   # first audit + quoted project statements
 reviewer = "codex"    # second audit: same material, does not see the first one (must differ from primary)

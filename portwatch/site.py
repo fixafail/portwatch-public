@@ -129,6 +129,13 @@ DOC_PAGES = (  # source in docs/, page, menu key, title, description
 )
 
 
+def model_notes(ai, doc: Path = ROOT / "docs" / "HOW_IT_WORKS.md") -> list[str]:
+    """ANF-20: How it works names the auditing models. After a switch in config.toml it must follow."""
+    text = doc.read_text(encoding="utf-8") if doc.exists() else ""
+    return [f"note: {doc.name} does not name the {role} model {model!r} from config.toml, update it before you approve"
+            for role in ("primary", "reviewer", "checker") if (model := ai.model_for(role)) and model not in text]
+
+
 def with_source(md: str, source: str | None) -> str:
     """Links to the public source code. Without a public repository only their text stays."""
     if source:

@@ -20,7 +20,7 @@
 data_dir = "data"
 
 [site]
-domain = "portwatch.fixafail.dev"
+domain = "fidelitywatch.fixafail.dev"
 source = "https://github.com/fixafail/portwatch-public"   # public copy of this code, linked on the site
 contact = "https://fluxer.fixafail.dev/"   # "Submit a build / dispute a finding"
 

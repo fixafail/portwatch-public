@@ -2,8 +2,8 @@
 
 Fidelity Watch reads the public source code of GTA VI PC builds and lists where they deviate from the retail
 Xbox Series X version in rendering, shader precision, and engine behaviour. The results are published at
-[portwatch.fixafail.dev](https://portwatch.fixafail.dev). The project was first called Portwatch; the
-address, this repository, and the code package `portwatch` keep that name.
+[fidelitywatch.fixafail.dev](https://fidelitywatch.fixafail.dev). The project was first called Portwatch; this
+repository and the code package `portwatch` keep that name, and the old address forwards to the new one.
 
 **Conflict of interest:** Fidelity Watch is operated by the developer of **Legend**, one of the ranked builds.
 Legend passes the same audit, is marked as the operator's build, and cannot be corrected by hand.

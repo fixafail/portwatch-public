@@ -107,6 +107,22 @@ class TestGroups(unittest.TestCase):
         self.assertEqual(judge.merge_groups(ids, [["x", "a"]]), {i: i for i in ids})  # invented ids ignored
 
 
+class TestPreset(unittest.TestCase):
+    """DEC-069: a value that only a preset sets is a stock default only with quoted proof of both audits."""
+    CODE = "fn start() { load_preset(\"High\"); }\nfn on_pick(i: usize) { load_preset(i); }"
+
+    def ans(self, applied="yes", quote='fn start() { load_preset("High"); }'):
+        return {"applied": applied, "quote": quote, "reason": "The launcher loads it at the start."}
+
+    def test_both_yes_with_quotes_counts(self):
+        self.assertEqual(judge.preset(self.ans(), self.ans(), self.CODE), ACTIVE)
+
+    def test_doubt_no_or_an_invented_quote_is_listed_as_off(self):
+        for b in (self.ans("unclear", ""), self.ans("no", "fn on_pick(i: usize) { load_preset(i); }"),
+                  self.ans(quote="apply_preset_at_first_start();")):
+            self.assertEqual(judge.preset(self.ans(), b, self.CODE), OPT_IN)
+
+
 class TestPerf(unittest.TestCase):
     """DEC-066: whether a shortcut saves work is shown only if both audits agree and quote the code."""
     CODE = "if (skip_ao) return;\nrender_scale = 0.5f;"

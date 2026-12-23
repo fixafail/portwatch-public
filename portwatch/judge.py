@@ -138,6 +138,14 @@ def perf(a: dict, b: dict, shown: str, message: str) -> dict:
             "perf_reason": a["reason"] if verdict != NOT_SHOWN else "", "perf_fps": fps}
 
 
+def preset(a: dict, b: dict, shown: str) -> str:
+    """DEC-069: a Menu Bias value that only a preset file sets is a stock default only if both audits quote the
+    code that applies this preset without a choice of the player. Everything else is listed like a switch
+    that is off (0 points)."""
+    quoted = all(verify.code_quote_in(x["quote"], shown) for x in (a, b))
+    return ACTIVE if {a["applied"], b["applied"]} == {"yes"} and quoted else OPT_IN
+
+
 def equal_answer(x: dict, shown: str, is_switch: bool) -> str:
     """An answer without a quote is no answer; for a switch the default of this build must be proven as well."""
     if x["result"] == "unclear" or not verify.code_quote_in(x["quote"], shown):

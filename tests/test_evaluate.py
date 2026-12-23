@@ -26,7 +26,7 @@ class FakeAI(ai.Adapter):
         self.name = name
         self.answer, self.report, self.merge, self.select = answer or {}, report, merge, select
         self.calls, self.prompts, self.blocks = [], [], []
-        self.effect, self.equal, self.menu, self.perf = {}, {}, {}, {}
+        self.effect, self.equal, self.menu, self.perf, self.preset = {}, {}, {}, {}, {}
 
     def _ask(self, prompt, schema, images, tmp):
         props = set(schema["properties"])
@@ -56,6 +56,11 @@ class FakeAI(ai.Adapter):
             self.calls.append("perf")
             return {"items": [{"saves_work": "unclear", "how": "none", "quote": "", "fps_quote": "", "reason": "Not shown.",
                                **(self.perf(b) if callable(self.perf) else self.perf),
+                               "id": b.split(" ", 1)[0]} for b in data.split("### ")[1:]]}, {}
+        if props == {"items"} and "applied" in schema["properties"]["items"]["items"]["properties"]:
+            self.calls.append("preset")
+            return {"items": [{"applied": "no", "quote": "", "reason": "Only the player loads it.",
+                               **(self.preset(b) if callable(self.preset) else self.preset),
                                "id": b.split(" ", 1)[0]} for b in data.split("### ")[1:]]}, {}
         if props == {"items"} and "refuted" in schema["properties"]["items"]["items"]["properties"]:
             self.calls.append("check")
@@ -204,6 +209,45 @@ class TestVerdicts(EvalFixture):
         rep, _ = self.run_eval()        # both say unclear: not shown, same points
         self.assertEqual({r[0] for r in self.con.execute("SELECT verdict FROM perf")}, {"not_shown"})
         self.assertEqual(rep.fidelity_score, score)
+
+    def preset_eval(self, answer):
+        """DEC-069: frame generation 2x only in a preset that the launcher loads when the player picks it."""
+        self.change("presets/High End.ini", "; launcher preset\nframe_generation = 2x\n")
+        self.change("launcher/app.rs", 'const PRESETS: [&str; 2] = ["XSX", "High End"];\n'
+                                       'fn on_pick(i: usize) { load_preset(i); }\nfn start() { show_menu(); }\n')
+        b3 = lambda block: ({"verdict": "menu_bias", "category": "B3", "switch_default_on": True,
+                             "default_evidence": "frame_generation = 2x", "quote": "frame_generation = 2x"}
+                            if "frame_generation = 2x" in block else {"verdict": "not_deviation", "category": None})
+        first, second = FakeAI(b3), FakeAI(b3, name="codex")
+        first.preset = second.preset = answer
+        rep, _ = self.run_eval(first, second)
+        rows = self.con.execute("SELECT state, category, audit_note FROM findings WHERE path LIKE 'presets/%'").fetchall()
+        self.assertEqual(len(rows), 1)
+        return rep, rows[0], first
+
+    def test_dec069_preset_value_the_player_has_to_pick_is_no_stock_default(self):
+        rep, f, first = self.preset_eval({"applied": "no", "quote": "fn on_pick(i: usize) { load_preset(i); }"})
+        self.assertIn("preset", first.calls)
+        self.assertIn("load_preset", "".join(first.prompts))     # the launcher code was shown
+        self.assertEqual((f["state"], f["category"], rep.menu_bias, rep.preset_only), ("opt_in", "B3", 0.0, 1))
+        self.assertIn("Only a preset sets this value", f["audit_note"])
+
+    def test_dec069_preset_applied_by_the_build_itself_counts(self):
+        rep, f, _ = self.preset_eval({"applied": "yes", "quote": "fn on_pick(i: usize) { load_preset(i); }"})
+        self.assertEqual((f["state"], rep.preset_only), ("active", 0))
+        self.assertGreater(rep.menu_bias, 0.0)
+
+    def test_dec069_preset_claim_with_invented_code_does_not_count(self):
+        rep, f, _ = self.preset_eval({"applied": "yes", "quote": "fn start() { load_preset(1); }"})
+        self.assertEqual((f["state"], rep.menu_bias), ("opt_in", 0.0))
+
+    def test_dec069_stock_default_outside_a_preset_file_is_not_asked(self):
+        self.change("launcher/config.rs", 'let console = "series-s".into();\n')
+        first = FakeAI({"verdict": "menu_bias", "category": "B1", "switch_default_on": True,
+                        "default_evidence": 'let console = "series-s".into();'})
+        rep, _ = self.run_eval(first, triage=FakeAI(select=lambda line: False))
+        self.assertNotIn("preset", first.calls)
+        self.assertEqual(rep.menu_bias, 10.0)
 
     def test_menu_bias_costs_no_fidelity_points_and_skips_triage(self):
         self.change("launcher/config.rs", 'let console = "series-s".into();\n')

@@ -134,7 +134,7 @@
         h("div", { class: "meta" },
           h("span", { class: "tag perf strong" }, HOW_LABEL[s.how] || "less work"),
           h("span", { class: "tag" }, s.category),
-          h("span", { class: "tag" }, s.category && s.category[0] === "B" ? "stock default" : STATE_LABEL[s.state] || s.state),
+          h("span", { class: "tag" }, s.category && s.category[0] === "B" && s.state === "active" ? "stock default" : STATE_LABEL[s.state] || s.state),
           PW.ext(s.url, `${s.path}:${s.line} ->`)),
         h("p", {}, s.reason || ""),
         fromNote(s),

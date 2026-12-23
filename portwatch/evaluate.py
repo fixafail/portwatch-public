@@ -8,7 +8,9 @@
    show that the rest has an effect in the game (DEC-054).
 5. equal.py compares the builds: the same code line must have the same result everywhere (DEC-055).
 6. What still counts, and every menu entry an audit named, is checked against the menu code and against
-   the values the build itself sets (DEC-056, DEC-057). Code sites of the same shortcut are grouped and count once.
+   the values the build itself sets (DEC-056, DEC-057). A Menu Bias value that only a preset file sets needs
+   the code that applies the preset without a choice of the player (DEC-069). Code sites of the same shortcut
+   are grouped and count once.
 
 Findings and score of a build are written in one transaction after everything is answered. If any
 answer is missing the build keeps its last complete audit (ANF-22, DEC-002).
@@ -77,6 +79,7 @@ class EvalReport:
     equal_added: int = 0        # of these: confirmed here as well
     in_menu: int = 0            # counted at first, but a menu entry switches it off
     menu_carried: int = 0       # menu answers "no entry" kept from the previous rule (DEC-064)
+    preset_only: int = 0        # Menu Bias values that only a preset sets, which the player has to choose (DEC-069)
     second_looks: int = 0       # lines answered again with the code that was missing
     confirmed_sites: int = 0
     held_back: int = 0
@@ -173,6 +176,10 @@ def _ask_effect(adapter: ai.Adapter, items: list[Item]) -> dict[str, object]:
 
 def _ask_menu(adapter: ai.Adapter, items: list[Item]) -> dict[str, object]:
     return _ask_items("hack_menu", schemas.MENU, adapter, items)
+
+
+def _ask_preset(adapter: ai.Adapter, items: list[Item]) -> dict[str, object]:
+    return _ask_items("hack_preset", schemas.PRESET, adapter, items)
 
 
 def _run_jobs(con, jobs: list[Job], pool: AIPool) -> None:
@@ -525,6 +532,7 @@ def settle(con, audit: Audit, adapters: tuple[ai.Adapter, ai.Adapter], pool: AIP
     """Step 6: menu entries, operator corrections, and which sites are one shortcut."""
     found, report = audit.found, audit.report
     _menu_check(con, audit, adapters, pool, claims)
+    _preset_check(con, audit, adapters, pool, claims)
     _apply_overrides(found, audit.cands, audit.line_keys, audit.slug, corrections, operator_build, report)
     # the checklist shows the final result: strongest one among the lines of an entry
     for check, k, state in audit.checked_lines:
@@ -695,6 +703,42 @@ def _menu_check(con, audit: Audit, adapters: tuple[ai.Adapter, ai.Adapter], pool
             f |= {"state": judge.MENU_SWITCH, "menu_evidence": entry[same[0]]["menu_evidence"],
                   "audit_note": "The player can switch this off in a menu, as the other code of the same switch shows."}
     report.in_menu = sum(f["state"] == judge.MENU_SWITCH for f in todo.values())
+
+
+# DEC-069: a data file in a folder or under a name with "preset" in it (presets/Default.ini, launcher_presets.json)
+PRESET_FILE = re.compile(r"(?:^|/)[^/]*preset[^/]*(?:/[^/]+)*\.(?:ini|toml|json|cfg|conf|txt|ya?ml)$", re.I)
+PRESET_NAMES = ("presets", "load_preset", "apply_preset", "preset_file", "default_preset", "selected_preset")
+
+
+def _preset_check(con, audit: Audit, adapters: tuple[ai.Adapter, ai.Adapter], pool: AIPool, claims: Claims) -> None:
+    """DEC-069: Menu Bias counts what a player gets who changes nothing. A value that only a preset file sets is
+    such a default only if both audits quote the code that applies this preset by itself. A program collects the
+    places in launcher, settings and menu code that name or load presets; otherwise it is listed as off (0 points)."""
+    found, report = audit.found, audit.report
+    todo = {k: f for k, f in found.items() if f["state"] == judge.ACTIVE and f["pillar"] == "menu_bias"
+            and PRESET_FILE.search(f["path"]) and k in audit.material}
+    if not todo:
+        return
+    search = prefilter.MenuCode(audit.texts())
+    idents = [_identity(a, ai.load_prompt("hack_preset"), schemas.PRESET) for a in adapters]
+    items: dict[str, tuple[str, list[Item]]] = {}
+    for k, f in todo.items():
+        m, stem = audit.material[k], Path(f["path"]).stem
+        code = search.mentions({stem, Path(f["path"]).name}, set(PRESET_NAMES))
+        more = f"Preset file: {f['path']}\nCode that names or loads presets:\n{code or '  (no mention found)'}"
+        items[k] = code, [Item(_hash("preset", ident, m.key, _claim(f), more), f["path"], f"{m.prompt}\n{_claim(f)}\n{more}")
+                          for ident in idents]
+    answers, _ = _answers(con, "preset", _ask_preset, SECOND_BATCH,
+                          [(a, pair[n]) for n, a in enumerate(adapters) for _, pair in items.values()], pool, claims)
+    for k, (code, pair) in items.items():
+        a, b = (answers[it.key] for it in pair)
+        if judge.preset(a, b, "\n".join((code, audit.material[k].shown))) == judge.ACTIVE:
+            found[k] |= {"audit_note": f"The build applies this preset without a choice of the player. {clean_prose(a['reason'])}"}
+            continue
+        report.preset_only += 1
+        no = next((x for x in (a, b) if x["applied"] == "no"), None)
+        found[k] |= {"state": judge.OPT_IN, "audit_note": "Only a preset sets this value, and the code does not show that the "
+                     "build applies it without a choice of the player." + (f" {clean_prose(no['reason'])}" if no else "")}
 
 
 def _menu_defs(lookup: prefilter.Definitions, names: list[str], near: str, seen: set[tuple[str, int]]) -> str:

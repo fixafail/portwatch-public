@@ -101,6 +101,11 @@ Menu Bias tracks stock defaults that differ from retail Xbox Series X (`3840x216
 factor is counted once (regardless of how many launcher scripts set it), for a maximum of 30.
 Menu Bias is informational only and costs **0 Fidelity Score points**.
 
+**Values in a preset file:** a stock default is what a player gets who changes nothing. A value
+that only a preset file sets counts only if both audits quote the code that applies this preset without the
+player choosing it, for example at the first start. A preset that the player has to pick or load is listed
+like a switch that is off (0 points).
+
 | Code | Stock Default Compared to Retail Series X | Bias Points |
 |---|---|---|
 | **B1** | Console profile defaults to Xbox Series S (1080p, 24 lowered settings) | +10 |

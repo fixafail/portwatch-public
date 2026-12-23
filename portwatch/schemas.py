@@ -88,6 +88,13 @@ PERF = obj({"items": {"type": "array", "items": obj({     # DEC-066: information
     "reason": {"type": "string"},
 })}})
 
+PRESET = obj({"items": {"type": "array", "items": obj({   # DEC-069: a Menu Bias value set only by a preset file
+    "id": {"type": "string"},
+    "applied": {"type": "string", "enum": ["yes", "no", "unclear"]},
+    "quote": {"type": "string"},                    # verbatim code that applies the preset, or shows the choice
+    "reason": {"type": "string"},
+})}})
+
 GROUPS = obj({"groups": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}}})
 
 _SOURCED = {"source": {"type": "string"}, "quote": {"type": "string"}}

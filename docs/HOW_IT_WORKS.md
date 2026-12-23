@@ -37,7 +37,9 @@ The scoring rules are on the [Glossary & Rules](methodology.html) page.
    and the places where the build itself sets the switch at the start. If the code proves that a menu entry
    brings the original behavior back, or that the build switches the effect off itself, the finding stays
    listed and costs nothing. A label is not proof: the code that reads the chosen value has to be quoted too. If an AI asks for code
-   on that path, the next round shows where those names are defined in the whole source.
+   on that path, the next round shows where those names are defined in the whole source. A stock default that
+   only a preset file sets counts for Menu Bias only if both AIs quote the code that applies this preset
+   without the player choosing it.
 11. **Ask about the frame rate.** For every listed shortcut both AIs say whether its code does less work per
    frame than the console, with a quoted line that a program checks. Only if both agree is it shown as an
    FPS shortcut, at the top of the build's page and in the ranking. It never changes the score.

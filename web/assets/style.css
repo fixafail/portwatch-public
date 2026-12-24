@@ -247,7 +247,7 @@ td.num, th.num { text-align: right; font-family: var(--mono); }
   background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 14px 14px 16px;
 }
-@media (max-width: 920px) { .wiki-toc { position: static; } }
+@media (max-width: 920px) { .wiki-toc { position: static; order: 2; } }  /* DEC-070: on a phone the report comes first, the contents after it */
 .toc-title {
   font: 800 13.5px/1.2 var(--mono); text-transform: uppercase; letter-spacing: .12em;
   color: var(--muted); margin: 0 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line);
@@ -342,3 +342,27 @@ footer .wrap { display: flex; gap: 16px; flex-wrap: wrap; justify-content: space
 .consent button:hover { border-color: var(--text); }
 footer .linklike { font: inherit; color: var(--cyan); background: none; border: 0; padding: 0; cursor: pointer; }
 footer .linklike:hover { text-decoration: underline; }
+
+/* DEC-070: plain words for players */
+.guide { margin: 4px 0 14px; }
+.guide-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 18px; }
+.guide-item b { display: block; font-size: 15px; margin-bottom: 2px; }
+.guide-item p { margin: 0; color: var(--muted); font-size: 15px; }
+.for-you { border-color: rgba(34, 211, 238, .45); }
+.for-you h2 { color: var(--cyan); }
+.for-you > p { margin: 0 0 8px; }
+.status-bar { display: flex; gap: 3px; height: 22px; margin: 12px 0 6px; border-radius: 8px; overflow: hidden; }
+.status-bar span { display: flex; align-items: center; justify-content: center; min-width: 22px;
+  font-size: 13px; font-weight: 700; color: var(--bg); }
+.status-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 14px; color: var(--muted); }
+.status-legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.st-bad { background: var(--red); }
+.st-menu { background: var(--amber); }
+.st-ok { background: var(--emerald); }
+.st-muted { background: #8191b4; }
+.st-muted2 { background: #56607d; color: var(--text) !important; }
+.for-you-list { margin: 6px 0 10px; padding-left: 22px; }
+.for-you-list li { margin: 0 0 10px; }
+.for-you-list li p { margin: 4px 0 0; }
+.for-you-list .meta { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.for-you-list .tag { text-transform: none; letter-spacing: 0; font-size: 14px; }

@@ -198,11 +198,11 @@
         f.perf.fps_url ? [" ", PW.ext(f.perf.fps_url, "commit ->")] : null) : null);
   }
 
-  function renderFindingItem(f, isFix) {
+  function renderFindingItem(f, isFix, id) {
     const catMeta = CAT_LABELS[f.category] || BIAS_LABELS[f.category];
     const anchor = catMeta ? catMeta.anchor : "categories";
     const catCls = isFix ? "ok" : (f.pillar === "menu_bias" ? "warn" : "bad");
-    return h("div", { class: "item" },
+    return h("div", { class: "item", id: id || null },
       h("div", { class: "meta" },
         h("a", { class: "tag " + catCls, href: "methodology.html#" + anchor, title: "Open category definition in glossary" },
           f.category + (catMeta ? " " + catMeta.label : "")),
@@ -280,7 +280,7 @@
       return true;
     });
     devListWrap.replaceChildren(...(shown.length
-      ? shown.map(f => renderFindingItem(f, false))
+      ? shown.map(f => renderFindingItem(f, false, "dev-" + engineFindings.indexOf(f)))
       : [h("p", { class: "empty" }, engineFindings.length ? "No findings match this filter." : p.fidelity_score === null ? "Not audited yet." : "No active deviation was confirmed in the audited code. This is no proof that none exists.")]));
   }
   renderDeviations();
@@ -332,6 +332,66 @@
     possibleDrawer,
     optInDrawer,
     heldBackDrawer);
+
+  // ---- DEC-070: what the report means for a player, in plain words, from the same data as the sections below
+  const PLAIN_CAT = {
+    P1: "Leaves out rendering work or a safety check", P2: "Less exact shader math",
+    P3: "Forces a setting or changes the system", P4: "Dummy result instead of the real work",
+    P5: "Narrow workaround that hides a bug",
+  };
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  function statusBar(parts) {
+    const total = parts.reduce((s, [, n]) => s + n, 0);
+    if (!total) return null;
+    const shown = parts.filter(([, n]) => n > 0);
+    return h("div", {},
+      h("div", { class: "status-bar", role: "img",
+        "aria-label": shown.map(([label, n]) => `${label}: ${n}`).join(", ") },
+        shown.map(([label, n, cls]) => {
+          const seg = h("span", { class: cls, title: `${label}: ${n}` }, String(n));
+          seg.style.flexGrow = String(n);    // CSSOM: allowed under style-src 'self', a style attribute is not
+          return seg;
+        })),
+      h("div", { class: "status-legend" },
+        shown.map(([label, n, cls]) => h("span", {}, h("i", { class: cls, "aria-hidden": "true" }), `${label} (${n})`))));
+  }
+  function forYouCard() {
+    if (!audited) return null;
+    const menuN = (p.menu_switches || []).length, optN = (p.opt_in_controls || []).length;
+    const upN = (p.upper_limits || []).length, possN = (p.possible_findings || []).length;
+    const bias = (p.bias_breakdown || []).filter(b => b.active);
+    const jump = () => { if (devFilter !== "all") { devFilter = "all"; renderDeviations(); } };
+    const lines = [
+      engineFindings.length
+        ? `Out of the box, this build does ${plural(engineFindings.length, "thing", "things")} differently from the Xbox Series X that no menu can switch off. Only these cost points.`
+        : "The audit found nothing in the code that is on by default and differs from the Xbox Series X. This is no proof that nothing exists.",
+      menuN ? `${plural(menuN, "more shortcut is", "more shortcuts are")} on by default, but you can switch ${menuN === 1 ? "it" : "them"} off in the launcher or in the game menu.` : null,
+      optN ? `${plural(optN, "more shortcut runs", "more shortcuts run")} only if you turn ${optN === 1 ? "it" : "them"} on.` : null,
+      bias.length ? `${plural(bias.length, "setting starts", "settings start")} below the console, you can change ${bias.length === 1 ? "it" : "them"} in the launcher or menu: ${bias.map(b => b.label).join("; ")}.` : null,
+      p.perf && p.perf.saves_work ? `${plural(p.perf.saves_work, "listed shortcut does", "listed shortcuts do")} less work per frame than the console, which can raise the frame rate.` : null,
+    ].filter(Boolean);
+    return h("section", { class: "card section for-you", id: "for-you" },
+      h("h2", {}, "What this means for you"),
+      ...lines.map(t => h("p", {}, t)),
+      statusBar([
+        ["Counted, no menu switch", engineFindings.length, "st-bad"],
+        ["Switch in a menu", menuN, "st-menu"],
+        ["Off unless you turn it on", optN, "st-ok"],
+        ["Caps a top level only", upN, "st-muted"],
+        ["Effect in the game not shown", possN, "st-muted2"],
+      ]),
+      engineFindings.length ? [
+        h("h3", {}, "The counted shortcuts"),
+        h("ol", { class: "for-you-list" }, engineFindings.map((f, i) => h("li", {},
+          h("div", { class: "meta" },
+            h("span", { class: "tag bad" }, PLAIN_CAT[f.category] || f.category),
+            perfOf(f) === "saves_work" ? h("span", { class: "tag perf strong" }, "can raise FPS") : null,
+            h("a", { href: "#dev-" + i, onclick: jump }, "Proof in the code ->")),
+          h("p", {}, f.reason || "")))),
+      ] : null,
+      h("p", { class: "note" }, h("b", {}, "Not rated here: "), "stability, crashes, frame pacing and real FPS. Fidelity Watch only reads the source code and never runs a build. For those, look at benchmarks and videos."));
+  }
+  const forYou = forYouCard();
 
   // ---- 5. Hall of Fixes
   const fixes = p.hall_of_fixes || [];
@@ -488,6 +548,7 @@
   // ---- Left Sticky Wiki Table of Contents
   const tocEntries = [
     ["overview", "1. Overview", null],
+    forYou ? ["for-you", "What it means for you", null] : null,
     ["fps-shortcuts", "FPS Shortcuts", p.perf ? `${p.perf.saves_work}/${p.perf.listed}` : null],
     ["score-breakdown", "2. Score Breakdown", `${PW.num1(p.fidelity_score)}`],
     ["menu-bias", "3. Menu Bias", ifAudited(`${PW.num1(p.menu_bias)}/30`)],
@@ -516,7 +577,7 @@
       h("div", { class: "wiki-layout" },
         toc,
         h("article", { class: "wiki-main" },
-          wikiHead, perfCard, breakdown, menuBiasCard, deviationsCard,
+          wikiHead, forYou, perfCard, breakdown, menuBiasCard, deviationsCard,
           fixesCard, fairPlayCard, runtimeCard, lineageHistoryCard, correctionsCard))),
     PW.footer());
 })();

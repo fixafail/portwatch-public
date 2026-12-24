@@ -64,6 +64,30 @@
       h("li", {}, h("b", {}, "Switches: "), "off by default, or switchable in a menu: listed, 0 points.")),
     h("a", { class: "leader-link", href: "methodology.html" }, "Read full glossary & rules ->"));
 
+  // ---- DEC-070: plain words for players, right under the hero
+  const guideItem = (title, text) => h("div", { class: "guide-item" }, h("b", {}, title), h("p", {}, text));
+  const guideCard = h("section", { class: "card compact guide", "aria-label": "How to read this page" },
+    h("h2", {}, "How to read this (for players)"),
+    h("div", { class: "guide-grid" },
+      guideItem("Score from 100 to 0", "100 means the audit found no shortcut against the Xbox Series X in the code. Every shortcut that is on by default and has no menu switch costs points."),
+      guideItem("Boxes P1 to P5", "Five kinds of shortcut. Green: none found. Amber: up to half of the points of that kind are gone. Red: more than half."),
+      guideItem("Menu Bias", "Settings that start below the console, such as a lower render scale. You can change them in the launcher or menu, so they never cost points."),
+      guideItem("FPS shortcuts", "Shortcuts whose code does less work per frame than the console. They can explain a high frame rate. Information only."),
+      guideItem("Not rated here", "Stability, crashes, frame pacing and real FPS. Fidelity Watch only reads the source code and never runs a build.")));
+
+  // the same counts as the report, in plain words; the full summary stays in the tooltip
+  function plainLine(p) {
+    if (p.fidelity_score === null) return "Not audited yet.";
+    const c = p.counts || {};
+    const head = c.active
+      ? `${c.active} counted shortcut${c.active === 1 ? "" : "s"}: on by default, no menu switch.`
+      : "No counted shortcut found in the code.";
+    const free = [];
+    if (c.menu_switch) free.push(`${c.menu_switch} you can switch off in a menu`);
+    if (c.opt_in) free.push(`${c.opt_in} off unless you turn ${c.opt_in === 1 ? "it" : "them"} on`);
+    return head + (free.length ? ` Not counted: ${free.join(", ")}.` : "");
+  }
+
   // ---- controls & filters
   const viewChips = [["ranking", "Fidelity Ranking"], ["matrix", "Deviation Matrix"], ["compare", "Compare Builds"]];
   const osChips = [["windows", "Windows"], ["linux", "Linux"], ["macos", "macOS"], ["all", "All OS"]];
@@ -195,7 +219,7 @@
         ? "0 confirmed deviations"
         : `${counts.active} deviation${counts.active === 1 ? "" : "s"}` + PW.origin(p, counts.own, counts.inherited));
     const devBadgeCls = p.fidelity_score === null ? "tag" : (counts.active === 0 ? "tag ok" : "tag bad");
-    const summarySnip = p.summary ? (p.summary.length > 135 ? p.summary.slice(0, 132) + "..." : p.summary) : null;
+    const summarySnip = p.fidelity_score !== null || p.summary ? plainLine(p) : null;
 
     const rowCls = "row" + (kind === "mirror" ? " mirror" : kind === "ranked" ? "" : " wip-row");
 
@@ -204,7 +228,7 @@
       avatarEl,
       h("div", { class: "who" },
         h("div", {}, h("b", {}, p.name), h("span", { class: "owner-line" }, p.owner)),
-        summarySnip ? h("p", { class: "snip" }, summarySnip) : null,
+        summarySnip ? h("p", { class: "snip", title: p.summary || null }, summarySnip) : null,
         h("div", { class: "tags" }, tags)),
       h("div", { class: "fbar-wrap" },
         PW.fidelityBar(p),
@@ -389,6 +413,7 @@
       h("section", { class: "hero" },
         h("h1", {}, "GTA VI on PC: ", h("span", { class: "glow" }, "Console Fidelity Index")),
         h("p", {}, "Where the public source code of each build deviates from retail Xbox Series X rendering, shader precision, and engine behaviour. The build with the fewest confirmed deviations ranks first. Click a build for its full report with file and line evidence.")),
+      guideCard,
       h("div", { class: "grid3" }, leaderCard, overviewCard, methodCard),
       h("div", { class: "kicker" }, "Fidelity Leaderboard (Highest Fidelity at #1)"),
       controlsBar, filterBars, stage, pendingSection, wipSection),

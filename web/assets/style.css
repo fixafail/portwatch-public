@@ -366,3 +366,9 @@ footer .linklike:hover { text-decoration: underline; }
 .for-you-list li p { margin: 4px 0 0; }
 .for-you-list .meta { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .for-you-list .tag { text-transform: none; letter-spacing: 0; font-size: 14px; }
+/* DEC-071: what Fidelity Watch does and does not do */
+.scope { margin-top: 22px; }
+.scope-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 6px 28px; }
+.scope ul { margin: 0 0 8px; padding-left: 20px; }
+.scope li { margin: 0 0 7px; }
+.scope p { margin: 0 0 6px; }

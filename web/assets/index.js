@@ -407,6 +407,36 @@
     h("div", { class: "kicker" }, "Audit Pending (no score, no rank)"),
     h("ol", { class: "rank" }, pending.map(p => row(p, "pending")))) : null;
 
+  // ---- DEC-071: what Fidelity Watch does and does not do, below the ranking, in the same words as the methodology
+  const site = data.site || {};
+  const opBuild = live.find(p => p.operator_build);
+  const scopeCard = h("section", { class: "card section scope", id: "scope" },
+    h("h2", {}, "What Fidelity Watch does and does not do"),
+    h("div", { class: "scope-grid" },
+      h("div", {},
+        h("h3", {}, "It does"),
+        h("ul", {},
+          h("li", {}, "Read the public source code of every build. It never builds, runs or installs a build."),
+          h("li", {}, "Compare what the code does with the retail Xbox Series X."),
+          h("li", {}, "Count a finding only if two AIs from different companies agree on it, a third AI tries to prove it wrong, and a program checks that every quote really is in the code."),
+          h("li", {}, "Link every finding to its file, line and commit, so you can check it yourself."),
+          h("li", {}, "Take off points only for shortcuts that are on by default and that no menu can switch off. Menu switches and things you turn on yourself are listed with 0 points."),
+          h("li", {}, "Mark shortcuts whose code does less work per frame than the console as \"can raise FPS\". Information only, no points."),
+          h("li", {}, `Use the same rules for every build, including the site operator's own build${opBuild ? ` (${opBuild.name})` : ""}. Manual corrections are disabled for it.`),
+          h("li", {}, "Publish its method and its code: ",
+            h("a", { href: "methodology.html" }, "Glossary & Rules"),
+            site.source ? [" and ", PW.ext(site.source, "source code on GitHub ->")] : null))),
+      h("div", {},
+        h("h3", {}, "It does not"),
+        h("ul", {},
+          h("li", {}, "Measure FPS, stability, crashes or frame pacing. It reads code and never plays the game. FPS numbers on this site are the developers' own reports. For real performance, look at benchmarks and videos."),
+          h("li", {}, "Say which build is the most fun or the best. It says how close a build stays to the console."),
+          h("li", {}, "See code that is not public. Each report names the audited commit, and newer changes count only after the next audit.")),
+        h("h3", {}, "Found a wrong finding?"),
+        h("p", {}, site.contact ? PW.h("a", { href: site.contact, target: "_blank", rel: "noopener noreferrer" }, "Dispute it") : "Dispute it",
+          " and name the build, the file and the line. A confirmed error is corrected in public, with its reason. For the operator's own build only the rules can change, for all builds at once. ",
+          h("a", { href: "methodology.html#dispute" }, "How disputes work ->")))));
+
   app.replaceChildren(
     PW.header("ranking"),
     h("main", { class: "wrap" },
@@ -416,6 +446,6 @@
       guideCard,
       h("div", { class: "grid3" }, leaderCard, overviewCard, methodCard),
       h("div", { class: "kicker" }, "Fidelity Leaderboard (Highest Fidelity at #1)"),
-      controlsBar, filterBars, stage, pendingSection, wipSection),
+      controlsBar, filterBars, stage, pendingSection, wipSection, scopeCard),
     PW.footer());
 })();
